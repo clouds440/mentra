@@ -26,6 +26,8 @@ Use the [production runbook](../deployment/production-readiness.md) for backups,
 | COURSES_RECONCILIATION_ENABLED | Background course grade reconciliation pauses. Formal grades remain in Assessments. |
 | COURSES_ADAPTIVE_GUIDANCE_ENABLED | Off by default. When enabled, a learner can opt in to extra teaching guidance based on two recent low scores from distinct independently attempted prerequisites. The adjustment applies to a newly started balanced lesson, with a 48-hour cooldown. |
 
+The production Compose overlay defaults to the restricted rollout. New outline generation and automatic guidance are disabled while the curriculum quality gate remains open. Local Compose keeps outline generation enabled for preview. Production operators can enable generation explicitly after the quality gate passes.
+
 Inspect the course.generation, course.reminders and course.assessment_reconciliation worker lanes. Verify an ordinary chat, then a small course from outline through final grading and completion. Check that a skipped lesson stays out of the reminder sequence.
 
 For an incident limited to a course worker lane, disable that lane on the API and worker and restart them with the same image version. Preserve course data. Before rolling application images back across the schema change, verify compatibility against a restored database copy. A destructive schema downgrade cannot preserve course records. Use a verified snapshot for recovery where a backward-compatible application rollback is unavailable.
