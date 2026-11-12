@@ -3,7 +3,7 @@ import { defineConfig } from '@playwright/test';
 // UI-only fixtures deliberately intercept APIs; domain suites use the main config.
 export default defineConfig({
   testDir: './tests',
-  testMatch: ['renovation*.spec.ts'],
+  testMatch: ['renovation*.spec.ts', 'courses.spec.ts'],
   workers: 1,
   timeout: 30_000,
   use: { baseURL: process.env.FRONTEND_VISUAL_URL ?? 'http://127.0.0.1:15174', browserName: 'chromium', trace: 'retain-on-failure', screenshot: 'only-on-failure' },

@@ -339,7 +339,7 @@ class ChatStore {
     try { const page = await api.getMessages(id, view.before, signal); if (this.alive(signal)) await this.applyPage({ ...page, turn: view.turn }, true); }
     catch (error) { if (this.alive(signal)) this.setView(id, { loading: false, error: this.error(error) }); }
   }
-  async send(id: string, content: string, retrieval: ChatSelection, retry = false, attachments: import('../services/chatAttachments').ChatAttachment[] = [], interactionResponse?: import('../types/interactions').InteractionResponse, sourceAnnotations: import('../types/sourceAnnotations').SourceAnnotation[] = [], challengeAction?: import('../types/conversations').ChallengeAction) {
+  async send(id: string, content: string, retrieval: ChatSelection, retry = false, attachments: import('../services/chatAttachments').ChatAttachment[] = [], interactionResponse?: import('../types/interactions').InteractionResponse, sourceAnnotations: import('../types/sourceAnnotations').SourceAnnotation[] = [], challengeAction?: import('../types/conversations').ChallengeAction, courseReferences: { id: string; title: string }[] = []) {
     if (this.pendingAction(id)) { this.setView(id, { error: 'This chat has a pending action. Wait for it to finish.' }); return false; }
     if (!this.owner || this.view(id).busy) return false;
     if (this.view(id).olderWindow) {
@@ -375,16 +375,16 @@ class ChatStore {
       return;
     }
     let body = this.pending.get(id);
-    if (body && !retry && (body.content !== content || !sameData(body.source_annotations ?? [], sourceAnnotations) || !sameData(body.interaction_response, interactionResponse) || !sameData(body.challenge_action,challengeAction) || !sameData(body.retrieval, retrieval) || !sameData(body.attachment_ids, attachments.map(file => file.id)))) {
+    if (body && !retry && (body.content !== content || !sameData(body.source_annotations ?? [], sourceAnnotations) || !sameData(body.course_references ?? [], courseReferences.map(item => item.id)) || !sameData(body.interaction_response, interactionResponse) || !sameData(body.challenge_action,challengeAction) || !sameData(body.retrieval, retrieval) || !sameData(body.attachment_ids, attachments.map(file => file.id)))) {
       this.setView(id, { error: 'Retry the original message before sending a different answer.' });
       return false;
     }
     if (retry && !body && (view.turn?.can_retry ?? view.turn?.state === 'FAILED')) {
       const message = view.messages.find(item => item.sequence === view.turn!.user_sequence);
       if (!message) return;
-      body = { conversation_id: id, client_turn_id: view.turn.id, expected_revision: view.revision, content: message.content, timezone: message.timezone, source_annotations: message.source_annotations, interaction_response: message.interaction_response, challenge_action:message.challenge_action, retrieval: view.turn.selection, attachment_ids: view.turn.attachment_ids ?? [] };
+      body = { conversation_id: id, client_turn_id: view.turn.id, expected_revision: view.revision, content: message.content, timezone: message.timezone, source_annotations: message.source_annotations, course_references: message.course_references?.map(item => item.id), interaction_response: message.interaction_response, challenge_action:message.challenge_action, retrieval: view.turn.selection, attachment_ids: view.turn.attachment_ids ?? [] };
     }
-    body ??= { conversation_id: id, client_turn_id: crypto.randomUUID(), expected_revision: this.chats.get(id)?.revision ?? 0, content, retrieval, challenge_action:challengeAction, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, interaction_response: interactionResponse, source_annotations: sourceAnnotations.length ? sourceAnnotations : undefined, attachment_ids: attachments.map(file => file.id) };
+    body ??= { conversation_id: id, client_turn_id: crypto.randomUUID(), expected_revision: this.chats.get(id)?.revision ?? 0, content, retrieval, challenge_action:challengeAction, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, interaction_response: interactionResponse, source_annotations: sourceAnnotations.length ? sourceAnnotations : undefined, course_references: courseReferences.length ? courseReferences.map(item => item.id) : undefined, attachment_ids: attachments.map(file => file.id) };
     // Typed sends are new, durable exchanges. Only the explicit Retry/Resume
     // controls may continue and replace an existing response.
     body = { ...body, retry };
@@ -392,7 +392,7 @@ class ChatStore {
     const started = performance.now();
     this.responseStarts.set(id, started);
     const optimistic: StoredMessage = { id: body.client_turn_id, conversation_id: id, sequence: (this.chats.get(id)?.message_count ?? 0) + 1,
-      role: 'user', content: body.content, challenge_action:body.challenge_action, attachments, source_annotations: body.source_annotations, created_at: new Date().toISOString() };
+      role: 'user', content: body.content, challenge_action:body.challenge_action, attachments, source_annotations: body.source_annotations, course_references: courseReferences, created_at: new Date().toISOString() };
     // Publish the new exchange and its pending indicator together. Publishing
     // busy first mounted activity under the previous exchange, then removed it.
     this.setView(id, { busy: true, error: null, unsent: null, turn: null, olderWindow: false, messages: retry ? view.messages : [...view.messages, optimistic].slice(-200) });

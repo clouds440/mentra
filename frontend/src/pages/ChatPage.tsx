@@ -3,9 +3,9 @@ import { useChatScroll } from '../hooks/useChatScroll';
 import { Skeleton } from '../components/ui/Skeleton';
 import { ApiError } from '../services/api';
 import { chatErrorMessage } from '../services/userError';
-import { ArrowDown, FileText, Layers, X } from 'lucide-react';
+import { ArrowDown, BookOpen, FileText, Layers, MessageSquare, X } from 'lucide-react';
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router';
+import { useLocation, useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router';
 import { useAuth } from '../components/auth/AuthProvider';
 import type { ChatSelection } from '../types/rag';
 import { SourceAnnotationChips, SourceSelection, useAnnotationDraft } from '../components/workspace/SourceAnnotations';
@@ -19,22 +19,30 @@ import { ChatActivity } from '../components/chat/ChatActivity';
 import { chatStore, useConversation } from '../stores/chatStore';
 import { IconButton, Spinner } from '../components/ui';
 import { uploadChatAttachment, removeChatAttachment, type ChatAttachment } from '../services/chatAttachments';
+import type { CourseReference } from '../components/chat/SourceSelector';
 
-interface ChatOutletContext { newChatKey: number; newChatPending: boolean }
+interface ChatOutletContext { newChatKey: number; newChatPending: boolean; selectedCourse: string | null; enterCourseMode: () => void }
 interface StagedFile { id: string; file: File; preview?: string; saved?: ChatAttachment }
 const SavedChatExchange = lazy(() => import('../components/chat/SavedChatExchange').then(module => ({default:module.SavedChatExchange})));
+const CourseModeLanding = lazy(() => import('../components/chat/CourseModeLanding').then(module => ({ default: module.CourseModeLanding })));
 
 export function ChatPage() {
   const chatFontSize = useChatFontSize();
   const { identity } = useAuth();
   const { conversationId } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
+  const incoming = (location.state as { courseHandoff?: { owner: string; key: string; materials: { id: string; title: string }[] } } | null)?.courseHandoff;
+  const courseHandoff = incoming?.owner === identity?.learner_id && !conversationId ? incoming : undefined;
   const [params, setParams] = useSearchParams();
+  const [courseChatStarted, setCourseChatStarted] = useState(false);
+  const courseMode = !conversationId && params.get('mode') === 'course';
   const selectedDocument = params.get('document');
   const practice = params.get('practice');
   const matchedMessage = params.get('message');
   function closeExchange() { const next = new URLSearchParams(params); next.delete('message'); setParams(next, {replace:true}); }
-  const { newChatKey, newChatPending } = useOutletContext<ChatOutletContext>();
+  const { newChatKey, newChatPending, selectedCourse, enterCourseMode } = useOutletContext<ChatOutletContext>();
+  useEffect(() => { setCourseChatStarted(false); }, [selectedCourse]);
   const [draftId, setDraftId] = useState(() => crypto.randomUUID());
   const id = conversationId ?? draftId;
   useLayoutEffect(() => { if (!conversationId) chatStore.markDraft(id); }, [id, conversationId]);
@@ -64,6 +72,8 @@ export function ChatPage() {
   const [selection, setSelection] = useState<ChatSelection>({ mode: 'STANDARD' });
   const selectionTurn = useRef<{ key: string; chat: string; turn?: string; state?: string }>(undefined);
   const [draft, setDraft] = useState('');
+  const [courseReferences, setCourseReferences] = useState<CourseReference[]>([]);
+  const handedOff = useRef('');
   const [materialPickerRequest, setMaterialPickerRequest] = useState(0);
   useEffect(() => { if (practice) setDraft(`Help me practice ${practice.slice(0, 200)}. Ask one question at a time.`); }, [practice]);
   const [validation, setValidation] = useState<string | null>(null);
@@ -112,9 +122,9 @@ export function ChatPage() {
   const [revealing, setRevealing] = useState<Set<string>>(new Set());
   // Reset before the new workspace becomes interactive, so the first keystroke
   // cannot be erased by a deferred navigation/account effect.
-  useLayoutEffect(() => { setDraftId(crypto.randomUUID()); setDraft(''); setValidation(null); setSelection({ mode: 'STANDARD' }); }, [newChatKey, identity?.learner_id]);
+  useLayoutEffect(() => { handedOff.current = ''; setDraftId(crypto.randomUUID()); setDraft(''); setCourseReferences([]); setValidation(null); setSelection({ mode: 'STANDARD' }); }, [newChatKey, identity?.learner_id]);
   useLayoutEffect(() => {
-    setDraft(''); setValidation(null); setStopping(false);
+    setDraft(''); setCourseReferences([]); setValidation(null); setStopping(false);
     if (conversationId) void chatStore.open(conversationId, true);
     else setSelection({ mode: 'STANDARD' });
   }, [conversationId]);
@@ -133,7 +143,9 @@ export function ChatPage() {
       setSelection(documentIds?.length ? { mode: 'SOURCE_SPECIFIC', document_ids: documentIds,
         include_archived: turn.selection.include_archived } : { mode: 'STANDARD' });
     }
-    else setSelection(!completed && selectedDocument ? { mode: 'SOURCE_SPECIFIC', document_ids: [selectedDocument] } : { mode: 'STANDARD' });
+    else setSelection(!completed && selectedDocument ? { mode: 'SOURCE_SPECIFIC', document_ids: [selectedDocument] }
+      : !completed && !turn && courseHandoff ? { mode: 'SOURCE_SPECIFIC', document_ids: courseHandoff.materials.map(item => item.id) }
+      : { mode: 'STANDARD' });
     if (completed && selectedDocument) setParams(current => {
       const next = new URLSearchParams(current); next.delete('document'); return next;
     }, { replace: true });
@@ -141,6 +153,12 @@ export function ChatPage() {
   useEffect(() => {
     if (selectedDocument) setSelection({ mode: 'SOURCE_SPECIFIC', document_ids: [selectedDocument] });
   }, [selectedDocument, newChatKey]);
+  useLayoutEffect(() => {
+    if (!courseHandoff || handedOff.current === courseHandoff.key || view.loading) return;
+    handedOff.current = courseHandoff.key;
+    setDraft(previous => previous.trim() ? previous : 'Create a course roadmap using the selected Library materials.');
+    setSelection({ mode: 'SOURCE_SPECIFIC', document_ids: courseHandoff.materials.map(item => item.id) });
+  }, [courseHandoff, view.loading]);
 
   function changeSelection(value: ChatSelection) {
     setSelection(value); setValidation(null);
@@ -180,7 +198,8 @@ export function ChatPage() {
       setDraft(''); scroll.anchorNextSend();
       staged.current.forEach(item => { if (item.preview) URL.revokeObjectURL(item.preview); });
       staged.current = []; setFiles([]);
-      const request = chatStore.send(id, content, selection, false, saved, undefined, annotations);
+      const request = chatStore.send(id, content, selection, false, saved, undefined, annotations, undefined, courseReferences);
+      setCourseReferences([]);
       clear();
       if (!conversationId) navigate(`/chat/${id}`, { replace: true });
       if (await request === false) restore('/chat/' + id);
@@ -193,6 +212,30 @@ export function ChatPage() {
 
   return (
     <section aria-label="Chat workspace" data-chat-size={chatFontSize} className="chat-scope relative isolate flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
+      {!conversationId && !view.messages.length && !view.busy && !view.loading && (!courseMode || !courseChatStarted) && <div aria-label="Chat mode" role="group"
+        className="z-10 mx-auto mt-3 flex shrink-0 items-center gap-1 rounded-control bg-surface p-1">
+        {([{ value: 'chat', label: 'Chat', icon: MessageSquare }, { value: 'course', label: 'Course', icon: BookOpen }] as const).map(({ value, label, icon: Icon }) => {
+          const selected = courseMode === (value === 'course');
+          return <button key={value} type="button" aria-pressed={selected}
+            className={buttonStyles({ variant: 'ghost', size: 'sm', className: selected ? 'bg-active text-heading' : 'text-muted' })}
+            onClick={() => {
+              if (selected) return;
+              setCourseChatStarted(false);
+              if (value === 'course') enterCourseMode();
+              setParams(current => {
+                const next = new URLSearchParams(current);
+                if (value === 'course') next.set('mode', 'course');
+                else { next.delete('mode'); next.delete('course'); }
+                return next;
+              });
+            }}><Icon size={15} aria-hidden="true" /> {label}</button>;
+        })}
+      </div>}
+      {courseMode ? <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <Suspense fallback={<Skeleton variant="chat" />}>
+          <CourseModeLanding selected={selectedCourse} onStarted={() => setCourseChatStarted(true)} />
+        </Suspense>
+      </div> : <>
       {conversationId && matchedMessage && <Suspense fallback={null}><SavedChatExchange key={`${identity?.learner_id}:${conversationId}:${matchedMessage}`} conversation={conversationId} message={matchedMessage} onClose={closeExchange} /></Suspense>}
       {view.loading && !view.messages.length ? (
         <div className="min-h-0 flex-1 overflow-hidden"><Skeleton variant="chat" /></div>
@@ -239,6 +282,7 @@ export function ChatPage() {
             {!view.turn && view.error && <button type="button" className={buttonStyles({ variant: 'secondary', size: 'sm', className: 'mr-2 mt-2' })} onClick={() => void chatStore.open(id, true)}>Check saved conversation</button>}
           </div>}
           <ChatComposer onResize={scroll.onComposerResize} key={`${identity?.learner_id}-${id}`} materialPickerRequest={materialPickerRequest} selection={selection} onSelectionBlocked={setValidation} onSelectionChange={changeSelection} isThinking={newChatPending || view.busy || view.loading || uploading} canStop={!newChatPending && !!(view.turn?.can_stop ?? (view.busy && view.turn?.state === 'RUNNING'))} canResume={!!view.turn?.can_resume && (!view.turn.resume_until || Date.parse(view.turn.resume_until) > Date.now())} onResume={() => void chatStore.resumeResponse(id)} canRetry={(view.turn?.can_retry ?? (view.turn?.state === 'FAILED' && view.turn.error !== 'Response stopped.')) || !!view.error && chatStore.hasPending(id)} retryPartial={view.turn?.response_outcome?.state === 'partial'} onRetry={() => void chatStore.send(id, '', selection, true)} stopping={stopping} onStop={() => { setStopping(true); void chatStore.stopResponse(id).finally(() => setStopping(false)); }} onChange={setDraft} onSubmit={() => void sendMessage()} value={draft} onFiles={attach} hasAttachments={!!files.length || !!annotations.length}
+            courseReferences={courseReferences} onCourseReferencesChange={setCourseReferences}
             attachments={<>
               <SourceAnnotationChips annotations={annotations} remove={remove} disabled={uploading} />
               {!!files.length && <ul className="flex max-h-32 items-start gap-2 overflow-y-auto px-2.5 pb-2 pt-1" aria-label="Attached files">{files.map(item => <li key={item.id} className="staged-file relative min-h-6 min-w-6 shrink-0 overflow-hidden rounded-lg border border-border bg-background text-xs text-muted" title={item.file.name}>
@@ -249,6 +293,7 @@ export function ChatPage() {
             </>} />
         </div>
       </div>
+      </>}
     </section>
   );
 }

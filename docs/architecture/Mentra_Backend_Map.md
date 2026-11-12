@@ -154,6 +154,7 @@ Every current source/support directory under `backend/` is listed below. Generat
 | [Persistent chat and attachments](#module-chat) | Canonical conversations, turns, Stop/recovery, attachments, saved-message search, private rolling context. | `backend/app/chat/` |
 | [AI orchestration, tools and prompts](#module-orchestration) | Context planning, tool coordination, prompt registry, model invocation/recovery and educational AI workflows. | `backend/app/langchain/` |
 | [Assessments and revision practice](#module-assessments) | Saved/private papers, drafts, attempts/answer revisions, grading, learning outbox and mistake/revision practice lineage. | `backend/app/assessments/` |
+| [Courses](../courses/README.md) | Curriculum revisions, attempt-specific study, lesson completion, schedules and course statistics. | `backend/app/courses/` |
 | [Learner Engine and Progress](#module-learner) | Concept identities/contexts/goals, accepted evidence, mastery/confidence/retention, rankings and explanations. | `backend/app/learner/` |
 | [RAG and materials](#module-rag) | Material versions/generations/jobs, extracted chunks, current source eligibility, retrieval and citations. | `backend/app/rag/` |
 | [Unified private files](#module-files) | Original upload/verification, registry, typed bindings, private streaming, transient assets and cleanup. | `backend/app/files/` |

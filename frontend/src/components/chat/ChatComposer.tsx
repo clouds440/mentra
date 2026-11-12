@@ -1,7 +1,7 @@
 import { ArrowUp, Play, Pause, RotateCcw, Paperclip, Mic, Square, LoaderCircle, BookOpenText, Camera, Plus } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { ClipboardEvent, KeyboardEvent, ReactNode } from 'react';
-import { SourceSelector, type SourcePickerHandle } from './SourceSelector';
+import { SourceSelector, type CourseReference, type SourcePickerHandle } from './SourceSelector';
 import type { ChatSelection } from '../../types/rag';
 import { Button, IconButton, Textarea } from '../ui';
 import { ActionMenu } from '../ui/ActionMenu';
@@ -38,6 +38,9 @@ interface ChatComposerProps {
   hasAttachments?: boolean;
   onResize?: () => void;
   attachments?: ReactNode;
+  courseReferences?: CourseReference[];
+  onCourseReferencesChange?: (references: CourseReference[]) => void;
+  courseMode?: boolean;
 }
 
 export function ChatComposer({
@@ -54,6 +57,8 @@ export function ChatComposer({
   attachments,
   materialPickerRequest,
   onResize,
+  courseReferences, onCourseReferencesChange,
+  courseMode = false,
 }: ChatComposerProps) {
   const compact = useSyncExternalStore(subscribeToComposerWidth, () => matchMedia(mobileComposer).matches);
   const evaluation = useAssessmentEvaluation();
@@ -191,6 +196,8 @@ export function ChatComposer({
       }}
     >
       <SourceSelector ref={pickerRef} selection={selection} onChange={onSelectionChange} disabled={isThinking}
+        coursesOnly={courseMode}
+        courseReferences={courseReferences} onCourseReferencesChange={onCourseReferencesChange}
         anchor={composerRef} picker={picker} query={query} onQueryChange={setQuery} onActiveOptionChange={setActiveOptionId} onClose={closePicker}
         onPick={() => {
           const mention = mentionRef.current;
@@ -210,7 +217,7 @@ export function ChatComposer({
       <Textarea
         dir="auto"
         hidden={voice.busy}
-        aria-label="Ask Mentra anything"
+        aria-label={courseMode ? 'Ask Mentra about this lesson' : 'Ask Mentra anything'}
         aria-haspopup="listbox"
         aria-controls={pickerOpen ? 'study-material-results' : undefined}
         aria-activedescendant={pickerOpen ? activeOptionId : undefined}
@@ -225,7 +232,8 @@ export function ChatComposer({
         }}
         onSelect={event => { if (picker !== 'browse') updateMention(event.currentTarget.value, event.currentTarget.selectionStart); }}
         onKeyDown={handleKeyDown}
-        placeholder={compact ? 'Ask Mentra anything…' : 'Ask Mentra anything… Type @ to choose study material'}
+        placeholder={courseMode ? 'Ask about this lesson… Type @ to reference a course'
+          : compact ? 'Ask Mentra anything…' : 'Ask Mentra anything… Type @ to reference a course or material'}
         ref={textareaRef}
         rows={1}
         value={value}
@@ -243,7 +251,7 @@ export function ChatComposer({
         <ActionMenu anchor={menuAnchor} open={menuVisible} onClose={() => setMenuOpen(false)}
           id={menuId} label="Add to message" placement="above" className="composer-add-menu" items={[
             { id: 'files', label: 'Attach files', icon: Paperclip, onSelect: () => fileRef.current?.click() },
-            { id: 'material', label: 'Reference material', icon: BookOpenText, onSelect: openPicker },
+            { id: 'material', label: courseMode ? 'Reference a course' : 'Reference material', icon: BookOpenText, onSelect: openPicker },
             { id: 'camera', label: 'Camera', icon: Camera, onSelect: () => setCameraOpen(true) },
           ]} />
         <div className="composer-actions flex items-center gap-3">

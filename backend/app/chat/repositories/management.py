@@ -55,7 +55,9 @@ class ChatManagement:
                 return self.public(existing)
             if session.scalar(select(func.count()).select_from(jobs).where(jobs.c.learner_id == owner, jobs.c.state != 'completed')) >= 10:
                 raise AppError('CHAT_ACTION_LIMIT', 'Wait for earlier chat actions to finish before starting another.', 409)
-            rows = list(session.execute(select(c).where(c.c.learner_id == owner, c.c.id.in_([item['conversation_id'] for item in items]), c.c.deleted_at.is_(None)).order_by(c.c.id).with_for_update()).mappings())
+            rows = list(session.execute(select(c).where(c.c.learner_id == owner,
+                c.c.id.in_([item['conversation_id'] for item in items]), c.c.deleted_at.is_(None),
+                c.c.course_managed.is_(False)).order_by(c.c.id).with_for_update()).mappings())
             if len(rows) != len(items):
                 raise AppError('CHAT_NOT_FOUND', 'One or more chats are unavailable. Refresh your chats and try again.', 404)
             revisions = {item['conversation_id']: item['expected_revision'] for item in items}

@@ -8,7 +8,7 @@ import { ApiError } from '../../services/api';
 import { EventAgenda } from '../events/EventAgenda';
 import { ConceptReview } from './ConceptReview';
 import { LearningObservations } from './LearningObservations';
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { useAuth } from '../auth/AuthProvider';
 import { Button, Select } from '../ui';
@@ -20,12 +20,12 @@ import type { LearningContext } from '../../types/rag';
 import { TopicProgress } from './TopicProgress';
 import { QuickReview } from './QuickReview';
 import { LearningSuggestions } from './LearningSuggestions';
-import { supportedReview } from './progressLabels';
+const CoursesWorkspace = lazy(() => import('./CoursesWorkspace').then(module => ({ default: module.CoursesWorkspace })));
 
 export function LearningProgress() { const { identity } = useAuth(); return <Progress key={identity?.learner_id} />; }
 function Progress() {
   const [params, setParams] = useSearchParams();
-  const tab = params.get('tab') === 'events' ? 'events' : 'learning';
+  const tab = params.get('tab') === 'courses' ? 'courses' : params.get('tab') === 'events' ? 'events' : 'learning';
   const [selection, setSelection] = useState('all');
   const allContexts = selection === 'all';
   const context = allContexts ? '' : selection;
@@ -35,7 +35,6 @@ function Progress() {
   const [proposals, setProposals] = useState<EventProposal[] | null>(null);
   const [error, setError] = useState('');
   const [reload, setReload] = useState(0);
-  const [totalConcepts, setTotalConcepts] = useState<number | null>(null);
   const receiveProposals = useCallback((values: EventProposal[] | null) => {
     if (values) setProposals(current => [...values, ...(current ?? []).filter(item => !['pending', 'deciding'].includes(item.state) && !values.some(value => value.id === item.id)).slice(-10)]);
     else setError('Unable to load event proposals.');
@@ -48,20 +47,19 @@ function Progress() {
   }, [tab, context, allContexts, reload]);
   return <PageShell className="progress-page">
     <WorkspaceHeader title="Progress" description="See what you’re learning, revisit your progress, and plan your next step." icon={tab === 'events' ? CalendarDays : TrendingUp} />
-    <Tabs label="Progress sections" value={tab} onChange={value => { const next = new URLSearchParams(params); next.set('tab', value); if(value !== 'events') next.delete('event'); setParams(next); }} options={(['learning', 'events'] as const).map(value => ({ value, label: value === 'learning' ? 'Learning' : 'Events', id: `progress-${value}`, panel: `progress-panel-${value}` }))} />
+    <Tabs label="Progress sections" value={tab} onChange={value => { const next = new URLSearchParams(params); next.set('tab', value); if(value !== 'events') next.delete('event'); if(value !== 'courses') { next.delete('course'); next.delete('courseDraft'); } setParams(next); }} options={(['learning', 'courses', 'events'] as const).map(value => ({ value, label: { learning: 'Concepts', courses: 'Courses', events: 'Events' }[value], id: `progress-${value}`, panel: `progress-panel-${value}` }))} />
+    <section role="tabpanel" id="progress-panel-courses" aria-labelledby="progress-courses" hidden={tab !== 'courses'}>{tab === 'courses' && <Suspense fallback={<PageSkeleton />}><CoursesWorkspace /></Suspense>}</section>
     {error && <p role="alert" className="text-sm text-danger">{error} <Button variant="ghost" size="sm" onClick={() => refreshPage(() => setReload(value => value + 1))}>Retry</Button></p>}
     <section role="tabpanel" id="progress-panel-learning" aria-labelledby="progress-learning" hidden={tab !== 'learning'} className="space-y-6">
-      <PageToolbar><div><h2 className="font-medium text-heading">Learning overview</h2><p className="mt-1 text-xs text-muted">Explore a learning area. Practice helps turn early suggestions into evidence of your progress.</p></div><Select className="max-w-sm" aria-label="Learning context" value={selection} onChange={event => { setLearning(null); setTotalConcepts(null); setSelection(event.target.value); }}><option value="all">All learning areas</option><option value="">Active learning areas</option>{contexts.map(item => <option key={item.context_id} value={item.context_id}>{item.name}</option>)}</Select></PageToolbar>
+      <PageToolbar><div><h2 className="font-medium text-heading">Your learning areas</h2><p className="mt-1 text-xs text-muted">Explore topics, subskills, and the evidence behind your progress.</p></div><Select className="max-w-sm" aria-label="Learning context" value={selection} onChange={event => { setLearning(null); setSelection(event.target.value); }}><option value="all">All learning areas</option><option value="">Active learning areas</option>{contexts.map(item => <option key={item.context_id} value={item.context_id}>{item.name}</option>)}</Select></PageToolbar>
       {!learning && !error && <PageSkeleton layout="table" />}
-      {learning && <><div className="learning-metrics grid sm:grid-cols-3">{[['Topics in your learning areas', totalConcepts ?? '—'], ['Practice suggestions', learning.recommendations.length], ['Review suggestions', learning.verification.filter(item => supportedReview(item.reason)).length]].map(([label, value]) => <div key={String(label)} className="workspace-panel"><p className="text-xs text-muted">{label}</p><p className="mt-3 text-3xl font-medium text-heading">{value}</p></div>)}</div>
-        <QuickReview learning={learning} context={context} />
-      </>}
       {tab==='learning' && bootstrap && <ConceptReview initial={bootstrap.candidates} contexts={contexts} onReviewed={() => setReload(value => value+1)} />}
       {tab==='learning' && bootstrap && <LearningObservations contexts={contexts} context={context} onReviewed={()=>setReload(value=>value+1)} />}
       {learning && <div className="progress-learning-grid">
         <div className="progress-topics">
-        {tab === 'learning' && <TopicProgress key={selection} context={context} allContexts={allContexts} reload={reload} onTotal={setTotalConcepts} />}
+        {tab === 'learning' && <TopicProgress key={selection} context={context} allContexts={allContexts} reload={reload} />}
         </div><div className="progress-next">
+        <QuickReview learning={learning} context={context} />
         <LearningSuggestions learning={learning} context={context} />
         </div>
       </div>}

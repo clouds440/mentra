@@ -16,6 +16,7 @@ class SendTurn(BaseModel):
     expected_revision: int = Field(ge=0)
     content: str = Field(max_length=4000)
     source_annotations: list[SourceAnnotation] = Field(default_factory=list, max_length=4)
+    course_references: list[UUID] = Field(default_factory=list, max_length=5)
     retrieval: ChatSelection = Field(default_factory=ChatSelection)
     interaction_response: InteractionResponse | None = None
     challenge_action: ChallengeAction | None = None
@@ -25,7 +26,7 @@ class SendTurn(BaseModel):
 
     @model_validator(mode='after')
     def isolated_challenge_action(self):
-        if self.challenge_action and (self.interaction_response or self.source_annotations or self.attachment_ids):
+        if self.challenge_action and (self.interaction_response or self.source_annotations or self.attachment_ids or self.course_references):
             raise ValueError('Send difficulty actions separately from attachments, selections and other interactions.')
         return self
 

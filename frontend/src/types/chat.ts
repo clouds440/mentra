@@ -38,5 +38,7 @@ export interface ChatMessageData {
   memory_references?: MemoryReference[];
   event_proposals?: import('./events').EventProposal[];
   assessment_cards?: (import('./assessments').ChatAssessmentCardData | import('./assessments').GenerationCardData)[];
+  course_drafts?: { id: string; title: string }[];
+  course_references?: { id: string; title: string }[];
   event_references?: import('./events').EventRecord[];
 }

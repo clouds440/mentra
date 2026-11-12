@@ -77,9 +77,6 @@
 .library-material-title { display: inline-flex; align-items: baseline; font-size: 18px; font-weight: 550; letter-spacing: -.025em; }
 .library-context-tags span { border-radius: 5px; background: rgb(var(--surface)); }
 .library-material-actions { padding-top: 1rem; border-color: rgb(var(--border) / .6); }
-.learning-metrics { gap: 0; border-block: 1px solid rgb(var(--border)); }
-.workspace-page .learning-metrics > .workspace-panel { background: transparent; border: 0; border-radius: 0; padding: 1.5rem; }
-.workspace-page .learning-metrics > .workspace-panel + .workspace-panel { border-left: 1px solid rgb(var(--border)); }
 
 /* A calm chat canvas and clear, human starting points. */
 .chat-welcome { width: min(100%, 720px); min-height: 100%; margin-inline: auto; padding: clamp(4.5rem, 10vh, 7rem) 1.5rem 2.5rem; display: flex; flex-direction: column; justify-content: center; }
@@ -204,8 +201,6 @@
   .workspace-page .page-section { padding: 1.5rem 0; }
   .workspace-page .workspace-tabs-track { gap: 1.25rem; }
   .workspace-page .workspace-item { padding: 1.25rem; }
-  .workspace-page .learning-metrics > .workspace-panel { padding: 1rem 0; }
-  .workspace-page .learning-metrics > .workspace-panel + .workspace-panel { border-left: 0; border-top: 1px solid rgb(var(--border)); }
   .chat-welcome { padding: 5rem 1.25rem 1.5rem; justify-content: center; }
   .chat-welcome h1 { font-size: clamp(2.5rem, 9vw, 3.3rem); margin-top: 1.25rem; }
   .welcome-description { margin-top: 1rem; font-size: 13px; }

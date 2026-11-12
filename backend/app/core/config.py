@@ -6,6 +6,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
+    courses_generation_enabled: bool = True
+    courses_reminders_enabled: bool = True
+    courses_reconciliation_enabled: bool = True
     learner_ranking_mode: Literal['adaptive','recent_due'] = 'adaptive'
     learner_personalization_enabled: bool = True
     learner_challenge_adaptation_enabled: bool = True

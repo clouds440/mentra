@@ -30,6 +30,9 @@ services:
   assessment-worker:
     image: ${BACKEND_IMAGE:?Set a versioned backend release image}
     environment: *production
+  courses-worker:
+    image: ${BACKEND_IMAGE:?Set a versioned backend release image}
+    environment: *production
   events-worker:
     image: ${BACKEND_IMAGE:?Set a versioned backend release image}
     environment: *production

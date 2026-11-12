@@ -40,6 +40,26 @@ from app.student_profile.service import StudentProfileService
 from app.api.routes.student_profile import router as profile_router
 
 
+class BrowserCourseModel:
+    """Deterministic course generation over the real worker and database."""
+
+    async def ainvoke(self, source, payload, *, output_schema):
+        from app.courses.repositories.generation import GeneratedCourse
+        if output_schema is not GeneratedCourse:
+            raise AssertionError('Browser course fixture only generates a short outline.')
+        brief = payload['brief']
+        lessons = [
+            dict(key=f'lesson_{index}', title='Read joined letters' if index == 1 else f'Practice {index}',
+                 effort_minutes=brief['minutes_per_session'],
+                 objectives=[dict(key='read', outcome='Identify each letter in a joined word')])
+            for index in range(1, brief['session_count'] + 1)
+        ]
+        return output_schema.model_validate(dict(curriculum=dict(
+            title=brief['goal'], goal=brief['goal'], policy=brief['policy'],
+            modules=[dict(key='letters', title='Letter forms', sessions=lessons)],
+        )))
+
+
 class BrowserModelFactory:
     """Each concurrent browser request owns its mutable fake tool bindings."""
     def __init__(self,factory):self.factory=factory
@@ -103,6 +123,31 @@ async def lifespan(application):
         rag=application.state.rag_service, history=application.state.history_management,
         attachments=application.state.attachment_service, event_proposals=application.state.event_proposal_service,
         assessments=application.state.assessment_service, web_search=application.state.web_search_service)
+    from app.courses.repositories.assessment import CourseAssessments
+    from app.courses.repositories.generation import CourseGeneration
+    from app.courses.repositories.lifecycle import CourseLifecycle
+    from app.courses.repositories.progression import CourseProgression
+    from app.learner.activity_stats import LearningStatsReader
+    from app.courses.repositories.reading import CourseReader
+    from app.courses.repositories.revision import CourseRevisions
+    from app.courses.repositories.scheduling import CourseScheduling
+    from app.courses.repositories.teaching import CourseTeaching
+    from app.courses.worker import CourseWorker
+
+    application.state.course_generation = CourseGeneration(database.sessions)
+    application.state.learning_stats_reader = LearningStatsReader(database.sessions)
+    application.state.course_reader = CourseReader(database.sessions)
+    application.state.course_progression = CourseProgression(database.sessions)
+    application.state.course_revisions = CourseRevisions(database.sessions)
+    application.state.course_teaching = CourseTeaching(database.sessions)
+    application.state.course_lifecycle = CourseLifecycle(
+        database.sessions, application.state.conversation_service.repository, application.state.notifications_service,
+    )
+    application.state.course_scheduling = CourseScheduling(database.sessions, application.state.notifications_service)
+    application.state.course_assessments = CourseAssessments(
+        database.sessions, application.state.assessment_service, application.state.learner_service,
+    )
+    course_worker = CourseWorker(application.state.course_generation, BrowserCourseModel())
     worker = IngestionWorker(application.state.rag_service)
     stopping = asyncio.Event()
 
@@ -119,6 +164,7 @@ async def lifespan(application):
     async def process_generation():
         while not stopping.is_set():
             await generation_worker.run_once()
+            await course_worker.run_once()
             await asyncio.sleep(.2)
 
     task = asyncio.gather(process_jobs(), process_generation())
@@ -167,6 +213,8 @@ from app.api.routes.assessments import router as assessments_router
 app.include_router(assessments_router, prefix='/api/v1')
 from app.api.routes.challenge import router as challenge_router
 app.include_router(challenge_router,prefix='/api/v1')
+from app.api.routes.courses import router as courses_router
+app.include_router(courses_router, prefix='/api/v1')
 
 
 def cleanup_database():

@@ -8,6 +8,7 @@ from app.core.exceptions import AppError
 from app.core.config import settings
 from .tables import conversations as c, messages as m, turns as t, sync_state as ss, changes as ch
 from app.chat.titles import NewChatReply, provisional_title
+from app.courses.repositories.teaching import authorize_turn, current_course_mode
 from pydantic import ValidationError
 
 
@@ -33,6 +34,9 @@ class ChatRepository:
         return lock_owner(session, owner)
 
     def _change(self, session, owner, conversation_id, state):
+        mode = current_course_mode.get()
+        if mode and mode.owns(owner, conversation_id):
+            return
         revision = state['revision'] + 1
         # This owner-only lock is retained until commit: revisions cannot commit out of order.
         floor = max(state['floor'], revision - 10000)
@@ -42,7 +46,10 @@ class ChatRepository:
             session.execute(delete(ch).where(ch.c.learner_id == owner, ch.c.revision <= floor))
 
     def _conversation(self, session, owner, conversation_id, lock=False):
-        query = select(c).where(c.c.learner_id == owner, c.c.id == conversation_id, c.c.deleted_at.is_(None))
+        mode = current_course_mode.get()
+        managed = bool(mode and mode.owns(owner, conversation_id))
+        query = select(c).where(c.c.learner_id == owner, c.c.id == conversation_id,
+                                c.c.deleted_at.is_(None), c.c.course_managed.is_(managed))
         row = session.execute(query.with_for_update() if lock else query).mappings().first()
         if not row:
             raise AppError('CHAT_NOT_FOUND', 'Conversation not found.', 404)
@@ -55,6 +62,7 @@ class ChatRepository:
         value = dict(row)
         metadata = value.pop('metadata')
         value.pop('learner_id', None)
+        value.pop('course_attempt_id', None)
         public = {**metadata, **value}
         if value.get('role') == 'assistant' and not public.get('response_outcome'):
             from app.langchain.task_outcomes import legacy_outcome
@@ -63,6 +71,9 @@ class ChatRepository:
 
     def _page(self, session, owner, conversation_id, before=None, after=None, limit=40):
         query = select(m).where(m.c.learner_id == owner, m.c.conversation_id == conversation_id)
+        mode = current_course_mode.get()
+        if mode and mode.owns(owner, conversation_id):
+            query = query.where(m.c.course_attempt_id == mode.attempt_id)
         if before is not None:
             query = query.where(m.c.sequence < before)
         if after is not None:
@@ -84,7 +95,8 @@ class ChatRepository:
     def recent(self, owner, cursor=None, limit=40, archived=False):
         with self.sessions() as session:
             ordering = c.c.archived_at if archived else c.c.updated_at
-            query = select(c).where(c.c.learner_id == owner, c.c.deleted_at.is_(None), c.c.archived_at.is_not(None) if archived else c.c.archived_at.is_(None))
+            query = select(c).where(c.c.learner_id == owner, c.c.deleted_at.is_(None), c.c.course_managed.is_(False),
+                                    c.c.archived_at.is_not(None) if archived else c.c.archived_at.is_(None))
             if not archived:
                 query = query.where(c.c.pinned_at.is_(None))
             if cursor:
@@ -107,14 +119,16 @@ class ChatRepository:
             state = self._sync_lock(session, owner)
             reset = cursor is None or cursor < state['floor'] or cursor > state['revision']
             if reset:
-                rows = [dict(row) for row in session.execute(select(c).where(c.c.learner_id == owner, c.c.deleted_at.is_(None), c.c.archived_at.is_(None), c.c.pinned_at.is_(None))
+                rows = [dict(row) for row in session.execute(select(c).where(c.c.learner_id == owner, c.c.deleted_at.is_(None),
+                    c.c.course_managed.is_(False), c.c.archived_at.is_(None), c.c.pinned_at.is_(None))
                     .order_by(c.c.updated_at.desc(), c.c.id.desc()).limit(41)).mappings()]
                 more = len(rows) > 40
                 rows = rows[:40]
                 result = dict(reset=True, cursor=state['revision'], has_more=False, conversations=rows, deleted_ids=[],
                     list_cursor=json.dumps([rows[-1]['updated_at'].isoformat(), rows[-1]['id']]) if more else None)
                 extra = [dict(row) for row in session.execute(select(c).where(c.c.learner_id == owner,
-                    c.c.deleted_at.is_(None), or_(c.c.pinned_at.is_not(None), c.c.pending_action.is_not(None)))
+                    c.c.deleted_at.is_(None), c.c.course_managed.is_(False),
+                    or_(c.c.pinned_at.is_not(None), c.c.pending_action.is_not(None)))
                     .order_by(c.c.pinned_at.desc().nulls_last(), c.c.id).limit(1100)).mappings()]
                 result['conversations'] = list({row['id']: row for row in [*rows, *extra]}.values())
             else:
@@ -123,12 +137,15 @@ class ChatRepository:
                 more = len(events) > limit
                 events = events[:limit]
                 ids = list(dict.fromkeys(row['conversation_id'] for row in events))
-                rows = [dict(row) for row in session.execute(select(c).where(c.c.learner_id == owner, c.c.id.in_(ids))).mappings()] if ids else []
+                rows = [dict(row) for row in session.execute(select(c).where(
+                    c.c.learner_id == owner, c.c.id.in_(ids), c.c.course_managed.is_(False),
+                )).mappings()] if ids else []
                 result = dict(reset=False, cursor=events[-1]['revision'] if events else state['revision'], has_more=more,
                     conversations=[row for row in rows if row['deleted_at'] is None],
                     deleted_ids=[row['id'] for row in rows if row['deleted_at'] is not None])
             if active:
-                row = session.execute(select(c).where(c.c.learner_id == owner, c.c.id == active, c.c.deleted_at.is_(None))).mappings().first()
+                row = session.execute(select(c).where(c.c.learner_id == owner, c.c.id == active,
+                    c.c.deleted_at.is_(None), c.c.course_managed.is_(False))).mappings().first()
                 if row:
                     result['active'] = dict(conversation=dict(row), **self._page(session, owner, active))
             return result
@@ -144,6 +161,9 @@ class ChatRepository:
         annotations = [item.model_dump(mode='json', exclude_none=True) for item in request.source_annotations]
         if annotations:
             fingerprint = sha256((fingerprint + json.dumps(annotations, sort_keys=True)).encode()).hexdigest()
+        if request.course_references:
+            refs = list(dict.fromkeys(map(str, request.course_references)))
+            fingerprint = sha256((fingerprint + json.dumps(refs)).encode()).hexdigest()
         if request.interaction_response:
             reply = request.interaction_response
             # Empty additive fields must not invalidate pre-upgrade pending sends.
@@ -157,6 +177,9 @@ class ChatRepository:
             fingerprint = sha256((fingerprint + request.timezone).encode()).hexdigest()
         if request.challenge_action:
             fingerprint=sha256((fingerprint+request.challenge_action.model_dump_json()).encode()).hexdigest()
+        mode = current_course_mode.get()
+        if mode and mode.conversation_id == conversation_id:
+            fingerprint = sha256((fingerprint + mode.attempt_id + str(mode.execution_id)).encode()).hexdigest()
         return fingerprint
 
     def replay_turn(self, owner, request):
@@ -186,8 +209,13 @@ class ChatRepository:
         attachment_ids = list(dict.fromkeys(str(value) for value in request.attachment_ids))
         fingerprint = self._request_hash(request)
         annotations = [item.model_dump(mode='json', exclude_none=True) for item in request.source_annotations]
+        mode = current_course_mode.get()
         with self.sessions.begin() as session:
             state = self._sync_lock(session, owner)
+            if mode:
+                if not mode.owns(owner, conversation_id):
+                    raise AppError('CHAT_NOT_FOUND', 'Conversation not found.', 404)
+                authorize_turn(session, mode)
             existing = session.execute(select(t).where(t.c.id == turn_id)).mappings().first()
             if existing:
                 if existing['learner_id'] != owner or existing['request_hash'] != fingerprint:
@@ -215,7 +243,7 @@ class ChatRepository:
                 session.execute(update(t).where(t.c.id == turn_id).values(state='RUNNING', error=None, response_outcome=None, attempt=attempt, lease_until=now() + timedelta(seconds=settings.chat_turn_timeout_seconds + 30),resume_until=None,log_context=log_context))
                 session.execute(update(c).where(c.c.id == conversation_id).values(revision=conversation['revision']+1, updated_at=now()))
                 self._change(session, owner, conversation_id, state)
-                return dict(run=True, turn_id=turn_id, conversation_id=conversation_id, attempt=attempt, selection=selection, attachment_ids=attachment_ids, user_sequence=existing['user_sequence'], resume_instruction=existing['resume_instruction'], title_revision=conversation['revision']+1, recovery_state=existing.get('recovery_state'))
+                return dict(run=True, turn_id=turn_id, conversation_id=conversation_id, attempt=attempt, selection=selection, attachment_ids=attachment_ids, user_sequence=existing['user_sequence'], resume_instruction=existing['resume_instruction'], title_revision=conversation['revision']+1, recovery_state=existing.get('recovery_state'), course_attempt_id=mode.attempt_id if mode else None)
             row = session.execute(select(c).where(c.c.id == conversation_id)).mappings().first()
             if row is None:
                 if request.expected_revision != 0:
@@ -235,6 +263,18 @@ class ChatRepository:
                     raise AppError('CHAT_BUSY', 'Wait for the current response before sending another message.', 409)
                 session.execute(update(t).where(t.c.id == pending['id']).values(state='FAILED', error='Generation interrupted.'))
             interaction_metadata = {}
+            references = []
+            if request.course_references:
+                from app.courses.repositories.reading import CourseReader
+                from app.courses.repositories.tables import courses
+                references_requested = list(dict.fromkeys(map(str, request.course_references)))
+                found = {row['id']: row for row in session.execute(CourseReader.current(owner).where(
+                    courses.c.id.in_(references_requested),
+                )).mappings()}
+                if len(found) != len(references_requested):
+                    raise AppError('COURSE_NOT_FOUND', 'Remove the unavailable course reference and try again.', 404)
+                references = [{key: found[identifier][key] for key in ('id', 'title', 'revision')}
+                              for identifier in references_requested]
             if request.challenge_action:
                 interaction_metadata['challenge_action']=request.challenge_action.model_dump(mode='json')
             if request.interaction_response:
@@ -253,12 +293,14 @@ class ChatRepository:
             from .attachments import AttachmentRepository
             attachment_metadata = AttachmentRepository.bind(session, owner, attachment_ids, conversation_id)
             session.execute(m.insert().values(id=str(uuid4()), learner_id=owner, conversation_id=conversation_id, sequence=sequence,
-                role='user', content=content, metadata={**interaction_metadata, **({'timezone':request.timezone} if request.timezone else {}), **({'attachments': attachment_metadata} if attachment_metadata else {}), **({'source_annotations': annotations} if annotations else {})}, created_at=now()))
+                course_attempt_id=mode.attempt_id if mode else None,
+                role='user', content=content, metadata={**interaction_metadata, **({'timezone':request.timezone} if request.timezone else {}), **({'attachments': attachment_metadata} if attachment_metadata else {}), **({'source_annotations': annotations} if annotations else {}), **({'course_references': references} if references else {})}, created_at=now()))
             session.execute(t.insert().values(id=turn_id, learner_id=owner, conversation_id=conversation_id, request_hash=fingerprint,
+                course_attempt_id=mode.attempt_id if mode else None, course_execution_id=mode.execution_id if mode else None,
                 user_sequence=sequence, state='RUNNING', orchestration_policy='semantic-v3', attempt=1, selection=selection, attachment_ids=attachment_ids, lease_until=now()+timedelta(seconds=settings.chat_turn_timeout_seconds + 30), created_at=now(),log_context=log_context))
             session.execute(update(c).where(c.c.id == conversation_id).values(message_count=sequence, revision=conversation['revision']+1, selection=selection, updated_at=now()))
             self._change(session, owner, conversation_id, state)
-            return dict(run=True, turn_id=turn_id, conversation_id=conversation_id, attempt=1, selection=selection, attachment_ids=attachment_ids, user_sequence=sequence, title_revision=conversation['revision']+1)
+            return dict(run=True, turn_id=turn_id, conversation_id=conversation_id, attempt=1, selection=selection, attachment_ids=attachment_ids, user_sequence=sequence, title_revision=conversation['revision']+1, course_attempt_id=mode.attempt_id if mode else None)
 
     def finish(self, owner, job, response=None, error=None):
         with self.sessions.begin() as session:
@@ -275,6 +317,13 @@ class ChatRepository:
                 from app.core.observability.context import current
                 current.get().outcome = 'skipped'
                 return False
+            if turn['course_execution_id'] and response is not None:
+                from app.courses.repositories.generation import verify_sources
+                try:
+                    verify_sources(session, owner, response.pop('_course_sources', ()), lock=True)
+                except AppError:
+                    response = None
+                    error = 'A lesson material changed while Mentra was answering. Reopen the lesson to review its source.'
             from app.langchain.decision_schemas import ResponseOutcome
             outcome = ResponseOutcome.model_validate((response or {}).get('response_outcome') or dict(
                 state='failed' if error else 'completed', retryable=bool(error),reason_code=job.get('_failure_code')))
@@ -321,14 +370,19 @@ class ChatRepository:
                         except ValidationError:
                             pass
                 content = payload.pop('content')
+                observations = payload.pop('_course_observations', ())
                 payload.pop('role', None)
                 if replacing_pause:
                     sequence = turn['assistant_sequence']
                     session.execute(update(m).where(m.c.learner_id == owner, m.c.conversation_id == row['id'],
                         m.c.sequence == sequence).values(content=content, metadata=payload))
                 else:
-                    session.execute(m.insert().values(id=str(uuid4()), learner_id=owner, conversation_id=row['id'], sequence=sequence,
-                        role='assistant', content=content, metadata=payload, created_at=now()))
+                    message_id = str(uuid4())
+                    session.execute(m.insert().values(id=message_id, learner_id=owner, conversation_id=row['id'], sequence=sequence,
+                        role='assistant', content=content, metadata=payload, created_at=now(), course_attempt_id=turn['course_attempt_id']))
+                    if turn['course_execution_id'] and not incomplete and content.strip():
+                        from app.courses.repositories.teaching import record_presentation
+                        record_presentation(session, owner, turn, message_id, observations)
                 values['assistant_sequence'] = sequence
             session.execute(update(t).where(t.c.id == job['turn_id']).values(**values))
             workflow_logger.set_outcome('failed' if outcome.state=='failed' else 'degraded' if outcome.state=='partial' else
@@ -345,7 +399,8 @@ class ChatRepository:
                 if not incomplete and not job.get('challenge_action'):
                     from app.history_management.repositories.memory_capture import enqueue
                     enqueue(session, owner, None, job['turn_id'], job['attempt'])
-            self._change(session, owner, row['id'], state)
+            if not row['course_managed']:
+                self._change(session, owner, row['id'], state)
 
         return True
 
@@ -405,7 +460,8 @@ class ChatRepository:
                 session.execute(update(m).where(m.c.id == prior['id']).values(metadata=metadata))
             else:
                 session.execute(m.insert().values(id=str(uuid4()), learner_id=owner, conversation_id=conversation_id,
-                    sequence=sequence, role='assistant', content=notice, metadata=metadata, created_at=now()))
+                    sequence=sequence, role='assistant', content=notice, metadata=metadata, created_at=now(),
+                    course_attempt_id=turn['course_attempt_id']))
             session.execute(update(t).where(t.c.id == turn_id).values(state='FAILED', error='Response stopped.',
                 response_outcome=metadata['response_outcome'],
                 assistant_sequence=sequence, lease_until=None, resume_until=now() + timedelta(minutes=30)))
@@ -424,6 +480,11 @@ class ChatRepository:
             turn = session.execute(select(t).where(t.c.id == turn_id, t.c.learner_id == owner,
                 t.c.conversation_id == conversation_id).with_for_update()).mappings().first()
             if not turn: raise AppError('CHAT_NOT_FOUND', 'This response is unavailable.', 404)
+            mode = current_course_mode.get()
+            if mode:
+                authorize_turn(session, mode)
+                if turn['course_attempt_id'] != mode.attempt_id or turn['course_execution_id'] != mode.execution_id:
+                    raise AppError('COURSE_REVISION_CONFLICT', 'This response belongs to an earlier lesson execution.', 409)
             if operation and turn['resume_operation_id'] == operation:
                 if turn['resume_request_hash'] != fingerprint: raise conflict()
                 return dict(run=False, turn_id=turn_id, conversation_id=conversation_id)
@@ -476,6 +537,9 @@ class ChatRepository:
             session.execute(text('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ'))
             row = self._conversation(session, owner, conversation_id)
             query = select(t).where(t.c.learner_id == owner, t.c.conversation_id == conversation_id)
+            mode = current_course_mode.get()
+            if mode:
+                query = query.where(t.c.course_attempt_id == mode.attempt_id)
             if turn_id:
                 query = query.where(t.c.id == turn_id)
             turn = session.execute(query.order_by(t.c.user_sequence.desc()).limit(1)).mappings().first()
@@ -501,6 +565,9 @@ class ChatRepository:
             state = self._sync_lock(session, owner)
             row = self._conversation(session, owner, conversation_id)
             query = select(t).where(t.c.learner_id == owner, t.c.conversation_id == conversation_id)
+            mode = current_course_mode.get()
+            if mode:
+                query = query.where(t.c.course_attempt_id == mode.attempt_id)
             if turn_id:
                 query = query.where(t.c.id == turn_id)
             turn = session.execute(query.order_by(t.c.user_sequence.desc()).limit(1)).mappings().first()
@@ -513,6 +580,9 @@ class ChatRepository:
             return self._status_page(session, owner, conversation_id, row, turn, incremental, after)
 
     def _status_page(self, session, owner, conversation_id, row, turn, incremental, after):
+        mode = current_course_mode.get()
+        if turn and mode and turn['course_attempt_id'] != mode.attempt_id:
+            turn = None
         if after is not None:
             page = self._page(session, owner, conversation_id, after=after)
             incremental = True
@@ -523,7 +593,8 @@ class ChatRepository:
             page = dict(items=project_outcomes(session, owner, [self._public_message(item) for item in rows]), has_more=False, next_cursor=None)
         else:
             page = self._page(session, owner, conversation_id)
-        public_turn = {k:v for k,v in turn.items() if k not in ('log_context', 'resume_instruction', 'resume_request_hash', 'recovery_state')} if turn else None
+        public_turn = {k:v for k,v in turn.items() if k not in ('log_context', 'resume_instruction', 'resume_request_hash', 'recovery_state',
+                                                              'course_attempt_id', 'course_execution_id')} if turn else None
         if public_turn:
             public_turn['can_resume'] = bool(turn['resume_until'] and turn['resume_until'] > now() and turn['error'] == 'Response stopped.')
             from .response_outcomes import turn_outcome, project_outcomes
@@ -592,7 +663,8 @@ class ChatRepository:
             if not values['title']:
                 raise AppError('CHAT_TITLE_INVALID', 'Enter a conversation title.', 422)
         session.execute(update(c).where(c.c.id == conversation_id).values(**values))
-        self._change(session, owner, conversation_id, state)
+        if not row['course_managed']:
+            self._change(session, owner, conversation_id, state)
         return dict(row, **values)
 
     def challenge_row(self, owner, conversation_id, turn_id):
@@ -616,6 +688,9 @@ class ChatRepository:
                 or_(m.c.role != 'user', m.c.sequence.in_(completed), m.c.sequence == through if through is not None else False))
             if through is not None:
                 query = query.where(m.c.sequence <= through)
+            mode = current_course_mode.get()
+            if mode and mode.owns(owner, conversation_id):
+                query = query.where(m.c.course_attempt_id == mode.attempt_id)
             versions = session.execute(query.order_by(m.c.sequence.desc()).limit(max(1, min(limit, 1000)))).mappings().all()
             cached = self._contexts.get((owner, conversation_id)) or {}
             missing = [row['id'] for row in versions if row['id'] not in cached or

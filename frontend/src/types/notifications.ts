@@ -3,7 +3,7 @@ export interface NotificationItem {
   kind: string;
   title: string;
   body: string;
-  target_kind: 'event' | 'assessment' | 'none';
+  target_kind: 'event' | 'assessment' | 'course' | 'none';
   target_id: string | null;
   created_at: string;
   read_at: string | null;

@@ -52,6 +52,8 @@ def count_messages(messages):
 
 
 def output_budget(source, config=settings):
+    if source.value == 'course_generation':
+        return min(4000, config.chat_output_token_reserve, config.chat_context_window_tokens // 2)
     if source.value == 'chat_summary':
         return config.chat_summary_max_tokens + 100
     if source.value == 'memory_summary':

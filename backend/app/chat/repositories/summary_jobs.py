@@ -24,11 +24,11 @@ class ChatSummaryJobs:
 
     def claim(self):
         with self.sessions.begin() as session:
-            candidates = list(session.execute(select(j.c.learner_id, j.c.conversation_id).join(c,
+            candidates = list(session.execute(select(j.c.learner_id, j.c.conversation_id, c.c.course_managed).join(c,
                 c.c.id == j.c.conversation_id).where(c.c.deleted_at.is_(None), j.c.failed.is_(False),
                 j.c.available_at <= now(), or_(j.c.lease_until.is_(None), j.c.lease_until < now()))
                 .order_by(j.c.available_at).limit(16)))
-            for owner, chat in candidates:
+            for owner, chat, course_managed in candidates:
                 session.execute(insert(sync_state).values(learner_id=owner, revision=0, floor=0).on_conflict_do_nothing())
                 if not session.execute(select(sync_state).where(sync_state.c.learner_id == owner).with_for_update(skip_locked=True)).first():
                     continue
@@ -38,7 +38,7 @@ class ChatSummaryJobs:
                     token = str(uuid4())
                     session.execute(update(j).where(j.c.conversation_id == chat).values(lease_token=token,
                         lease_until=now()+timedelta(seconds=LEASE_SECONDS)))
-                    return dict(row, token=token)
+                    return dict(row, token=token, course_managed=course_managed)
 
     def finish(self, claim, *, more=False, error=None, retry_at=None):
         with self.sessions.begin() as session:

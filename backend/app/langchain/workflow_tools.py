@@ -77,6 +77,32 @@ class FindPractice(BaseModel):
     query: str = Field(default='', max_length=200)
 
 
+class GenerateCourseOutline(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    goal: str = Field(min_length=5, max_length=1000)
+    session_count: int = Field(default=6, ge=1, le=24)
+    minutes_per_session: int = Field(default=25, ge=5, le=120)
+    policy: Literal['linear', 'linear_passing', 'nonlinear'] = 'linear'
+    passing_percent: float | None = Field(default=None, gt=0, le=100)
+
+
+class FindCourse(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    name: str = Field(min_length=1, max_length=160)
+
+
+class CourseObservation(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    objective: str = Field(pattern=r'^o[1-9][0-9]?$')
+    kind: Literal['presented', 'practiced']
+    quote: str = Field(min_length=8, max_length=240)
+
+
+class CourseObservations(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    observations: list[CourseObservation] = Field(min_length=1, max_length=12)
+
+
 class RevisePractice(BaseModel):
     model_config = ConfigDict(extra='forbid')
     draft_id: str | None = Field(default=None, min_length=1, max_length=100)
@@ -105,6 +131,56 @@ class ReadPracticeQuestion(BaseModel):
 
 def create_workflow_tools(owner, scope, budget):
     tools = []
+    if scope.get('course_capsule'):
+        async def observe(observations):
+            budget.call()
+            rows = CourseObservations(observations=observations)
+            scope['course_observations'] = [item.model_dump() for item in rows.observations]
+            return {'status': 'recorded_for_validation'}
+
+        tools.append(StructuredTool.from_function(
+            name='course_observe', args_schema=CourseObservations,
+            description='Mark exact objective evidence for the currently selected course. This cannot change progress or mastery.',
+            coroutine=observe,
+        ))
+    if scope.get('course_generation') is not None and scope.get('turn_id'):
+        async def generate_course(**arguments):
+            from app.courses.repositories.generation import CourseBrief, GenerateCourse
+            budget.call(True)
+            body = GenerateCourseOutline(**arguments)
+            selection = scope.get('retrieval_selection') or ChatSelection()
+            identifier = uuid5(NAMESPACE_URL, f"course:{owner}:{scope['turn_id']}")
+            command = GenerateCourse(operation_id=identifier, brief=CourseBrief(
+                **body.model_dump(), document_ids=selection.document_ids or [],
+            ))
+            job = await run_in_threadpool(scope['course_generation'].enqueue, owner, command, source_turn=scope)
+            if job['state'] == 'duplicate':
+                duplicate = job['duplicate_course']
+                return dict(state='duplicate', title=duplicate['title'],
+                            next_step='Ask the learner to open the existing course from the Course Mode sidebar.')
+            draft = dict(id=job['id'], title=body.goal[:120])
+            scope['course_drafts'] = [draft]
+            return dict(state=job['state'], draft=draft)
+
+        async def lookup_course(name):
+            budget.call()
+            result = await run_in_threadpool(scope['course_reader'].list, owner, name.strip(), None, 5)
+            matches = result['items']
+            exact = [row for row in matches if row['title'].casefold() == name.strip().casefold()]
+            if len(exact or matches) == 1:
+                return dict(courses=await run_in_threadpool(scope['course_reader'].reference_context, owner,
+                                                            [(exact or matches)[0]['id']]))
+            return dict(courses=[dict(title=row['title'], path=f"/progress?tab=courses&course={row['id']}")
+                                 for row in (exact or matches)])
+
+        tools.extend([
+            StructuredTool.from_function(name='course_generate', args_schema=GenerateCourseOutline,
+                description='Queue an outline for review when the learner asks for a roadmap or a substantive course that needs one. Keep the requested goal, duration and scope. Uses selected Library material when present. The learner reviews before publication. Short explanations and one-off practice do not need a course.',
+                coroutine=generate_course),
+            StructuredTool.from_function(name='course_lookup', args_schema=FindCourse,
+                description='Find owned courses by name when a student refers to a course. Ask which one if multiple results match; never advance an attempt in ordinary chat.',
+                coroutine=lookup_course),
+        ])
     if scope.get('rag_service') is not None:
         selection = scope.get('retrieval_selection') or ChatSelection()
 

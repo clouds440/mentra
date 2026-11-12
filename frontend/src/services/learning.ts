@@ -42,3 +42,13 @@ export const learningProgress = (signal: AbortSignal, query: string, offset: num
   if (context) params.set('context_id', context);
   return apiRequest<LearningProgressPage>(`/api/v1/learning/understanding?${params}`, {signal});
 };
+export interface SelfDirectedStats {
+  chats: number;
+  completed_replies: number;
+  chat_days: number;
+  tests_graded: number;
+  test_accuracy: number | null;
+}
+
+export const getSelfDirectedStats = (signal: AbortSignal) =>
+  apiRequest<SelfDirectedStats>('/api/v1/learning/stats', { signal, cache: 'no-store' });

@@ -60,6 +60,14 @@ class MentraLLM:
                       output_schema: type[BaseModel] | None = None, output_tokens: int | None = None):
         """Invoke the shared provider component with source-specific instructions."""
         from .token_policy import check_input, log_usage, reserve_workflow
+        text_repair = (
+            source is PromptSource.COURSE_GENERATION and output_schema is not None
+            and isinstance(inputs, Mapping) and inputs.get('repair_format') == 'json_object'
+        )
+        if text_repair:
+            schema = json.dumps(output_schema.model_json_schema(), ensure_ascii=False, separators=(',', ':'))
+            instruction = f'Return only one JSON object conforming to this JSON schema.\n{schema}'
+            system_context = f'{system_context}\n{instruction}' if system_context else instruction
         prepared = self.messages(source, inputs, system_context=system_context, additional_sources=additional_sources)
         config = getattr(self.model_factory, '_settings', None)
         if output_tokens is not None:
@@ -69,10 +77,11 @@ class MentraLLM:
             if source is not PromptSource.ASSESSMENT_GRADING or not 512 <= output_tokens <= output_budget(source, effective):
                 raise ValueError('Invalid grading output reserve')
             config = effective.model_copy(update={'assessment_grading_output_tokens': output_tokens})
-        cost = check_input(prepared, source, tools=[output_schema] if output_schema else None,
+        tool_schema = None if text_repair else output_schema
+        cost = check_input(prepared, source, tools=[tool_schema] if tool_schema else None,
                            **({'config': config} if config else {}))
         reserve_workflow(source, cost, **({'config': config} if config else {}))
-        model = self._model(source, output_schema, output_tokens=output_tokens)
+        model = self._model(source, tool_schema, output_tokens=output_tokens)
         from .provider_invocation import invoke_provider
         result = await invoke_provider(model, prepared, maximum_attempts=1 if source in (PromptSource.CHAT_SUMMARY, PromptSource.MEMORY_SUMMARY, PromptSource.ASSESSMENT_GRADING) else getattr(config, 'ai_max_retries', 2) + 1)
         if output_schema and isinstance(result, dict) and 'raw' in result and 'parsed' in result:
@@ -87,7 +96,9 @@ class MentraLLM:
         else:
             log_usage(result, source, cost)
         if output_schema is not None:
-            from .structured_result import validate
+            from .structured_result import candidate, validate
+            if text_repair:
+                result = candidate(result, output_schema)
             return validate(result,output_schema,assessment=source is PromptSource.ASSESSMENT_GENERATION)
         return result
 

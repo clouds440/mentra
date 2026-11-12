@@ -14,7 +14,7 @@ import { MoveSubskill, type SkillMove } from './MoveSubskill';
 import { useSidePanelActions } from '../workspace/sidePanelState';
 import { invalidatePageCache } from '../../services/pageCache';
 
-export function TopicProgress({ context, allContexts, reload, onTotal }: { context: string; allContexts: boolean; reload: number; onTotal: (value: number) => void }) {
+export function TopicProgress({ context, allContexts, reload }: { context: string; allContexts: boolean; reload: number }) {
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(1);
@@ -35,10 +35,10 @@ export function TopicProgress({ context, allContexts, reload, onTotal }: { conte
   useEffect(() => {
     const controller = new AbortController(); setData(undefined); setError('');
     void learningTopics(controller.signal, context, query, (page - 1) * 10, allContexts).then(value => {
-      if (!controller.signal.aborted) { setData(value); onTotal(value.total); }
+      if (!controller.signal.aborted) setData(value);
     }).catch(() => { if (!controller.signal.aborted) setError('Couldn’t load your topics. Please try again.'); });
     return () => controller.abort();
-  }, [context, allContexts, query, page, reload, version, onTotal]);
+  }, [context, allContexts, query, page, reload, version]);
   async function organize() {
     if (!context || organizing) return;
     const controller = new AbortController(); operation.current = controller; setOrganizing(true); setError('');

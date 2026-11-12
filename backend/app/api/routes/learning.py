@@ -11,6 +11,11 @@ def private_response(response: Response): response.headers['Cache-Control'] = 'n
 router = APIRouter(prefix='/learning', tags=['learning'], dependencies=[Depends(private_response)])
 
 
+@router.get('/stats')
+def self_directed_stats(request: Request, identity=Depends(require_onboarded_identity)):
+    return request.app.state.learning_stats_reader.self_directed(identity.learner_id)
+
+
 @router.get('/signals')
 async def signals(request: Request,context_id: str|None=Query(None,max_length=100),
         query: str=Query('',max_length=200),limit: int=Query(20,ge=1,le=50),offset: int=Query(0,ge=0,le=100000),

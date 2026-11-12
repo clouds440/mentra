@@ -21,6 +21,7 @@ from app.db import health as health_tables  # noqa: F401 - Register domain table
 from app.files import tables as file_tables  # noqa: F401 - Register file registry.
 
 from app.workspace import tables as workspace_tables  # noqa: F401 - Register pinned sources.
+from app.courses.repositories import tables as course_tables  # noqa: F401 - Register canonical curriculum tables.
 
 config = context.config
 

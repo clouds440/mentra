@@ -21,6 +21,8 @@ CAPABILITIES = (
                ('search_study_material', 'get_study_source_chunk', 'find_study_material', 'read_study_material', 'read_study_visual')),
     Capability('events', 'Read the agenda or prepare authorized schedule changes.',
                ('event_lookup', 'event_manage'), ('event_manage',)),
+    Capability('courses', 'Create a reviewable course outline or find an owned course by name.',
+               ('course_generate', 'course_lookup', 'course_observe'), ('course_generate',)),
     Capability('assessment', 'Test understanding with native interactive practice; read, revise, answer or review assessments. Written papers when requested.',
                ('assessment_generate', 'assessment_generate_advanced', 'assessment_lookup', 'assessment_revise', 'assessment_question',
                 'assessment_answer', 'assessment_status'),

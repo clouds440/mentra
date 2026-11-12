@@ -29,6 +29,7 @@ class ChatResponse(BaseModel):
     event_references: list[dict] = Field(default_factory=list)
     interactions: list[InteractionCard] = Field(default_factory=list, max_length=20)
     assessment_cards: list[dict] = Field(default_factory=list)
+    course_drafts: list[dict] = Field(default_factory=list, max_length=1)
     tool_warnings: list[dict] = Field(default_factory=list, max_length=16)
     web_sources: list[WebSource] = Field(default_factory=list, max_length=WEB_SOURCE_LIMIT)
     web_citations: list[str] = Field(default_factory=list, max_length=WEB_SOURCE_LIMIT)
