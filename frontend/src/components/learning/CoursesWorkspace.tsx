@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { BookOpen, Pencil, Plus, Search } from 'lucide-react';
-import { Button, Dialog, Input, Select, Tabs, Toggle, buttonStyles } from '../ui';
+import { Button, Dialog, Input, Select, Tabs, Textarea, Toggle, buttonStyles } from '../ui';
 import { CourseStudy } from './CourseStudy';
 import { CourseSetupForm, DuplicateCourseNotice } from './CourseSetupForm';
 import { PageSkeleton } from '../workspace/PageShell';
 import {
-  changeCourseDraft, changeCourseLifecycle, changeCoursePolicy, changeLessonRevision, getCourseProgress, listCourseDrafts, listCourses, publishCourse, readCourse, readCourseDraft,
+  changeCourseDraft, changeCourseLifecycle, changeCoursePolicy, changeLessonRevision, changeModuleRevision, getCourseProgress, listCourseDrafts, listCourses, publishCourse, readCourse, readCourseDraft,
   type CourseDraft, type CourseLesson, type CoursePage, type CoursePolicy, type CoursePolicyRevision, type CourseProgress, type CourseSummary, type LessonRevision,
 } from '../../services/courses';
 import { errorMessage } from '../../services/userError';
@@ -191,7 +191,7 @@ function CourseOutline({ courseId, onDeleted }: { courseId: string; onDeleted: (
   const [deleting, setDeleting] = useState(false);
   const [confirmation, setConfirmation] = useState('');
   const [busy, setBusy] = useState(false);
-  const [editing, setEditing] = useState<CourseLesson>();
+  const [editing, setEditing] = useState<{ lesson: CourseLesson; module: boolean }>();
   const [editingPolicy, setEditingPolicy] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
@@ -247,7 +247,11 @@ function CourseOutline({ courseId, onDeleted }: { courseId: string; onDeleted: (
     }} />}
     {tab === 'progress' && <div role="tabpanel" id="course-progress-panel" aria-labelledby="course-progress-tab">
       {!current?.archived_at && current && <Link to="/?mode=course" className={buttonStyles({ variant: 'ghost', size: 'sm', className: 'mb-3' })}>Study in Course Mode</Link>}
-      {progressPage ? <CourseStudy courseId={courseId} initialProgress={progressPage} readOnly /> : !error && <PageSkeleton />}
+      {progressPage ? <CourseStudy courseId={courseId} initialProgress={progressPage} readOnly
+        onCourseSettingsChanged={result => {
+          setProgressPage(previous => previous && { ...previous, course: { ...previous.course, ...result } });
+          setPage(previous => previous && { ...previous, course: { ...previous.course, ...result } });
+        }} /> : !error && <PageSkeleton />}
       {error && <p role="alert" className="text-sm text-danger">{error}</p>}
     </div>}
     <div role="tabpanel" id="course-outline-panel" aria-labelledby="course-outline-tab" hidden={tab !== 'outline'} className="space-y-4">
@@ -257,10 +261,13 @@ function CourseOutline({ courseId, onDeleted }: { courseId: string; onDeleted: (
     {!page && !error && <PageSkeleton />}
     {page?.sessions.length === 0 && <p className="text-sm text-muted">No matching lessons.</p>}
     {page?.sessions.map((lesson, index) => <div key={lesson.id} className="space-y-2">
-      {lesson.module_id !== page.sessions[index - 1]?.module_id && <h4 className="font-medium text-heading" dir="auto">{lesson.module_title}</h4>}
+      {lesson.module_id !== page.sessions[index - 1]?.module_id && <div className="flex items-center justify-between gap-2">
+        <h4 className="font-medium text-heading" dir="auto">{lesson.module_title}</h4>
+        {!page.course.archived_at && <Button size="sm" variant="ghost" onClick={() => setEditing({ lesson, module: true })}>Edit module</Button>}
+      </div>}
       <article className="workspace-panel space-y-2"><div className="flex items-start justify-between gap-2">
         <h5 className="font-medium" dir="auto">{lesson.title} <span className="text-xs font-normal text-muted">· {lesson.effort_minutes} min</span></h5>
-        {!page.course.archived_at && <Button size="sm" variant="ghost" onClick={() => setEditing(lesson)}><Pencil className="size-4" aria-hidden="true" /> Edit lesson</Button>}
+        {!page.course.archived_at && <Button size="sm" variant="ghost" onClick={() => setEditing({ lesson, module: false })}><Pencil className="size-4" aria-hidden="true" /> Edit lesson</Button>}
       </div>
         <ul className="list-disc space-y-1 ps-5 text-sm text-muted">{lesson.objectives.map(objective => <li key={objective.id} dir="auto">{objective.outcome}</li>)}</ul>
         {lesson.sources.length > 0 && <p className="text-xs text-muted">{lesson.sources.map(source => source.title).join(', ')}</p>}
@@ -270,53 +277,79 @@ function CourseOutline({ courseId, onDeleted }: { courseId: string; onDeleted: (
     </div>
     {editingPolicy && page && <PolicyRevisionDialog course={page.course} onClose={() => setEditingPolicy(false)}
       onApplied={() => { setEditingPolicy(false); setCursor(undefined); setRefresh(value => value + 1); }} />}
-    {editing && page && <LessonRevisionDialog key={editing.id} lesson={editing} course={page.course} onClose={() => setEditing(undefined)}
+    {editing && page && <LessonRevisionDialog key={editing.lesson.id} lesson={editing.lesson} module={editing.module} course={page.course} onClose={() => setEditing(undefined)}
       onApplied={() => { setEditing(undefined); setCursor(undefined); setRefresh(value => value + 1); }} />}
   </section>;
 }
 
-function LessonRevisionDialog({ lesson, course, onClose, onApplied }: {
-  lesson: CourseLesson; course: CourseSummary; onClose: () => void; onApplied: () => void;
+function LessonRevisionDialog({ lesson, module, course, onClose, onApplied }: {
+  lesson: CourseLesson; module: boolean; course: CourseSummary; onClose: () => void; onApplied: () => void;
 }) {
   const [command, setCommand] = useState<LessonRevision>(() => ({
-    operation_id: crypto.randomUUID(), revision: course.revision, title: lesson.title, effort_minutes: lesson.effort_minutes,
+    operation_id: crypto.randomUUID(), revision: course.revision, title: module ? lesson.module_title : lesson.title, effort_minutes: lesson.effort_minutes,
   }));
+  const [outcomes, setOutcomes] = useState(() => lesson.objectives.map(item => ({
+    row: item.id, key: item.id as string | null, outcome: item.outcome, assessment_target: !!item.assessment_target,
+  })));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [adjacent, setAdjacent] = useState<string>();
-  return <Dialog open title="Edit lesson" busy={busy} onDismiss={onClose}>
+  function changeOutcomes(values: typeof outcomes) {
+    setOutcomes(values);
+    setCommand(previous => ({ ...previous, apply_to_current: false, confirm: undefined,
+      objectives: values.map(({ key, outcome, assessment_target }) => ({ key, outcome, assessment_target })),
+    }));
+  }
+  return <Dialog open title={module ? 'Edit module' : 'Edit lesson'} busy={busy} onDismiss={onClose}>
     <form className="space-y-3" onSubmit={async event => {
       event.preventDefault();
       if (busy) return;
       setBusy(true); setError('');
       try {
-        const result = await changeLessonRevision(course.id, lesson.id, command);
+        const { operation_id, revision, title, move, confirm } = command;
+        const result = module
+          ? await changeModuleRevision(course.id, lesson.module_id, { operation_id, revision, title, move, confirm })
+          : await changeLessonRevision(course.id, lesson.id, command);
         if (result.applied) onApplied();
         else {
-          setAdjacent(result.adjacent_lesson);
+          setAdjacent('adjacent_module' in result ? result.adjacent_module : 'adjacent_lesson' in result ? result.adjacent_lesson : undefined);
           setCommand({ ...command, confirm: result.digest });
         }
       } catch (reason) { setError(explain(reason)); }
       finally { setBusy(false); }
     }}>
-      <label className="block text-sm">Lesson title<Input required maxLength={200} value={command.title} disabled={busy} onChange={event => setCommand({ ...command, title: event.target.value, confirm: undefined })} /></label>
-      <label className="block text-sm">Minutes<Input required type="number" min={1} max={480} value={command.effort_minutes || ''} disabled={busy} onChange={event => setCommand({ ...command, effort_minutes: Number(event.target.value), confirm: undefined })} /></label>
-      <label className="block text-sm">Position in module
+      <label className="block text-sm">{module ? 'Module title' : 'Lesson title'}<Input required maxLength={200} value={command.title} disabled={busy} onChange={event => setCommand({ ...command, title: event.target.value, confirm: undefined })} /></label>
+      {!module && <label className="block text-sm">Minutes<Input required type="number" min={1} max={480} value={command.effort_minutes || ''} disabled={busy} onChange={event => setCommand({ ...command, effort_minutes: Number(event.target.value), confirm: undefined })} /></label>}
+      <label className="block text-sm">{module ? 'Position in outline' : 'Position in module'}
         <Select value={command.move ?? ''} disabled={busy} onChange={event => {
           const move = event.target.value === 'earlier' || event.target.value === 'later' ? event.target.value : undefined;
           setCommand({ ...command, move, apply_to_current: move ? false : command.apply_to_current, confirm: undefined });
         }}>
           <option value="">Keep position</option>
-          <option value="earlier">Move one lesson earlier</option>
-          <option value="later">Move one lesson later</option>
+          <option value="earlier">{module ? 'Move one module earlier' : 'Move one lesson earlier'}</option>
+          <option value="later">{module ? 'Move one module later' : 'Move one lesson later'}</option>
         </Select>
       </label>
-      {!command.move && course.status === 'in_progress' && <Toggle label="Apply to the current attempt too" type="button"
+      {!module && !lesson.sources.length && <details className="space-y-2 text-sm">
+        <summary className="cursor-pointer text-heading">Learning objectives</summary>
+        {outcomes.map((item, index) => <div key={item.row} className="space-y-2">
+          <label className="block">Objective {index + 1}<Textarea required maxLength={600} value={item.outcome}
+            disabled={busy} onChange={event => changeOutcomes(outcomes.map(row => row.row === item.row ? { ...row, outcome: event.target.value } : row))} /></label>
+          {lesson.assessment_requirement !== 'none' && <Toggle label="Include in assessment" type="button"
+            checked={item.assessment_target} disabled={busy} onCheckedChange={checked =>
+              changeOutcomes(outcomes.map(row => row.row === item.row ? { ...row, assessment_target: checked } : row))} />}
+          {outcomes.length > 1 && <Button type="button" size="sm" variant="ghost" disabled={busy}
+            onClick={() => changeOutcomes(outcomes.filter(row => row.row !== item.row))}>Remove objective {index + 1}</Button>}
+        </div>)}
+        <Button type="button" size="sm" variant="secondary" disabled={busy || outcomes.length >= 20}
+          onClick={() => changeOutcomes([...outcomes, { row: crypto.randomUUID(), key: null, outcome: '', assessment_target: false }])}>Add objective</Button>
+      </details>}
+      {!module && !command.move && !command.objectives && course.status === 'in_progress' && <Toggle label="Apply to the current attempt too" type="button"
         checked={command.apply_to_current ?? false} disabled={busy}
         onCheckedChange={checked => setCommand({ ...command, apply_to_current: checked, confirm: undefined })} />}
       {command.confirm && <p role="status" className="text-sm text-muted">{command.apply_to_current
         ? 'The upcoming lesson will use this title and duration. Existing work and lesson dates are preserved.'
-        : adjacent ? `Future attempts will swap this lesson with ${adjacent}.` : 'Future attempts will use this title and duration.'}</p>}
+        : adjacent ? `Future attempts will swap this ${module ? 'module' : 'lesson'} with ${adjacent}.` : 'Future attempts will use these outline changes.'}</p>}
       {error && <p role="alert" className="text-sm text-danger">{error}</p>}
       <div className="flex gap-2"><Button type="submit" disabled={busy}>{command.confirm ? 'Apply change' : 'Preview change'}</Button>
         <Button variant="ghost" type="button" disabled={busy} onClick={onClose}>Cancel</Button></div>

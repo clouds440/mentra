@@ -14,6 +14,7 @@ from app.notifications.repositories import tables as notification_tables  # noqa
 from app.history_management.repositories.events import proposal_tables  # noqa: F401 - Register domain tables.
 from app.langchain.repositories import checkpoint_tables  # noqa: F401 - Register domain tables.
 from app.assessments.repositories import tables as assessment_tables  # noqa: F401 - Register domain tables.
+from app.challenge.repositories import tables as challenge_tables  # noqa: F401 - Register challenge evidence tables.
 from app.langchain.repositories import evidence_tables  # noqa: F401 - Register domain tables.
 from app.web_search.repositories import tables as web_search_tables  # noqa: F401 - Register domain tables.
 from app.db import admission as admission_tables  # noqa: F401 - Register domain tables.

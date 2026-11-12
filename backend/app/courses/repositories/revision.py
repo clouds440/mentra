@@ -38,18 +38,30 @@ class RevisePolicy(RevisionCommand):
         return self
 
 
+class ObjectiveEdit(Contract):
+    key: UUID | None = None
+    outcome: Annotated[str, Field(min_length=1, max_length=600)]
+    assessment_target: bool = False
+
+
+class ReviseModule(RevisionCommand):
+    title: Title | None = None
+    move: Literal['earlier', 'later'] | None = None
+
+
 class ReviseLesson(RevisionCommand):
     title: Title | None = None
-    effort_minutes: int | None = Field(default=None, strict=True, ge=1, le=480)
     move: Literal['earlier', 'later'] | None = None
+    effort_minutes: int | None = Field(default=None, strict=True, ge=1, le=480)
+    objectives: tuple[ObjectiveEdit, ...] | None = Field(default=None, min_length=1, max_length=20)
     apply_to_current: bool = False
 
     @model_validator(mode='after')
     def validate_change(self):
-        if self.title is None and self.effort_minutes is None and not self.move:
+        if self.title is None and self.effort_minutes is None and not self.move and self.objectives is None:
             raise ValueError('Provide a lesson change.')
-        if self.move and self.apply_to_current:
-            raise ValueError('Changes to lesson order apply to future attempts.')
+        if self.apply_to_current and (self.move or self.objectives is not None):
+            raise ValueError('Changes to lesson order or objectives apply to future attempts.')
         return self
 
 
@@ -104,15 +116,53 @@ class CourseRevisions:
                 CourseRevisions.validate_order(db, scope)
             return scope, base, dict(before=before, after=after, digest=fingerprint, revision=command.revision, applied=False)
 
+        if isinstance(command, ReviseModule):
+            module = db.execute(select(modules.c.title, modules.c.position).filter_by(**scope, id=session_id)).first()
+            if not module:
+                raise AppError('COURSE_MODULE_NOT_FOUND', 'Module not found.', 404)
+            title = command.title or module.title
+            if title == module.title and not command.move:
+                raise AppError('COURSE_CHANGE_EMPTY', 'Enter a different title or position.', 422)
+            result = dict(before={'title': module.title}, after={'title': title}, digest=fingerprint,
+                          revision=command.revision, applied=False)
+            if command.move:
+                position = module.position + (-1 if command.move == 'earlier' else 1)
+                neighbour = db.execute(select(modules.c.id, modules.c.title).filter_by(**scope, position=position)).first()
+                if not neighbour:
+                    raise AppError('COURSE_MOVE_BOUNDARY', 'This module is already at the edge of the outline.', 422)
+                result.update(positions={session_id: position, neighbour.id: module.position}, adjacent_module=neighbour.title)
+                if base['policy'] != 'nonlinear':
+                    CourseRevisions.validate_order(db, scope, module_positions=result['positions'])
+            return scope, base, result
+
         lesson = db.execute(select(sessions.c.title, sessions.c.effort_minutes, sessions.c.module_id,
-                                   sessions.c.position).filter_by(**scope, id=session_id)).mappings().first()
+                                   sessions.c.position, sessions.c.assessment_requirement).filter_by(**scope, id=session_id)).mappings().first()
         if not lesson:
             raise AppError('COURSE_SESSION_NOT_FOUND', 'Lesson not found.', 404)
         before = {key: lesson[key] for key in ('title', 'effort_minutes')}
         after = dict(title=command.title or lesson['title'], effort_minutes=command.effort_minutes or lesson['effort_minutes'])
-        if after == before and not command.move:
-            raise AppError('COURSE_CHANGE_EMPTY', 'Enter a different title or duration.', 422)
         preview = dict(before=before, after=after, digest=fingerprint, revision=command.revision, applied=False)
+        if command.objectives is not None:
+            previous = list(db.execute(select(
+                objectives.c.id, objectives.c.outcome, objectives.c.assessment_target,
+            ).filter_by(**scope, session_id=session_id).order_by(objectives.c.position)).mappings())
+            proposed = [dict(id=str(item.key) if item.key else None, outcome=item.outcome,
+                             assessment_target=item.assessment_target) for item in command.objectives]
+            known = {item['id'] for item in previous}
+            keys = [item['id'] for item in proposed if item['id']]
+            if len(keys) != len(set(keys)) or not set(keys) <= known:
+                raise AppError('COURSE_OBJECTIVE_INVALID', 'Use distinct objectives from this lesson.', 422)
+            if len({item['outcome'].casefold() for item in proposed}) != len(proposed):
+                raise AppError('COURSE_OBJECTIVE_INVALID', 'Give each objective a distinct outcome.', 422)
+            if any(item['assessment_target'] for item in proposed) != (lesson['assessment_requirement'] != 'none'):
+                raise AppError('COURSE_OBJECTIVE_INVALID', 'Keep an assessment target for every configured checkpoint.', 422)
+            if proposed != previous:
+                if db.scalar(select(sources.c.session_id).filter_by(**scope, session_id=session_id).limit(1)):
+                    raise AppError('COURSE_SOURCE_REVIEW_REQUIRED', 'Review Library grounding before replacing these objectives.', 409)
+                preview['objectives'] = proposed
+                preview['previous_objectives'] = [dict(item) for item in previous]
+        if after == before and not command.move and 'objectives' not in preview:
+            raise AppError('COURSE_CHANGE_EMPTY', 'Enter a different title, duration, or objective.', 422)
         if command.move:
             adjacent = lesson['position'] + (-1 if command.move == 'earlier' else 1)
             neighbour = db.execute(select(sessions.c.id, sessions.c.title).filter_by(
@@ -134,10 +184,12 @@ class CourseRevisions:
         return scope, base, preview
 
     @staticmethod
-    def validate_order(db, scope, positions=None):
+    def validate_order(db, scope, positions=None, module_positions=None):
         positions = positions or {}
-        order = {row.id: (row.module_position, positions.get(row.id, row.position)) for row in db.execute(
-            select(sessions.c.id, modules.c.position.label('module_position'), sessions.c.position)
+        module_positions = module_positions or {}
+        order = {row.id: (module_positions.get(row.module_id, row.module_position), positions.get(row.id, row.position))
+                 for row in db.execute(
+            select(sessions.c.id, sessions.c.module_id, modules.c.position.label('module_position'), sessions.c.position)
             .join(modules, and_(modules.c.learner_id == sessions.c.learner_id,
                                 modules.c.course_id == sessions.c.course_id, modules.c.revision == sessions.c.revision,
                                 modules.c.id == sessions.c.module_id))
@@ -213,18 +265,27 @@ class CourseRevisions:
             for table in (modules, sessions, objectives, dependencies, sources):
                 fields = list(table.c)
                 changes = {'revision': literal(revision)}
-                if table is sessions and isinstance(command, ReviseLesson):
-                    changes.update({key: case((sessions.c.id == session_id, value), else_=sessions.c[key])
+                target = sessions if isinstance(command, ReviseLesson) else modules
+                if table is target and isinstance(command, (ReviseLesson, ReviseModule)):
+                    changes.update({key: case((table.c.id == session_id, value), else_=table.c[key])
                                     for key, value in preview['after'].items()})
                     if 'positions' in preview:
                         changes['position'] = case(
-                            *((sessions.c.id == identifier, position) for identifier, position in preview['positions'].items()),
-                            else_=sessions.c.position,
+                            *((table.c.id == identifier, position) for identifier, position in preview['positions'].items()),
+                            else_=table.c.position,
                         )
-                db.execute(table.insert().from_select(
-                    [column.name for column in fields],
-                    select(*(changes.get(column.name, column) for column in fields)).filter_by(**scope),
-                ))
+                copy = select(*(changes.get(column.name, column) for column in fields)).filter_by(**scope)
+                if table is objectives and 'objectives' in preview:
+                    copy = copy.where(objectives.c.session_id != session_id)
+                db.execute(table.insert().from_select([column.name for column in fields], copy))
+                if table is objectives and 'objectives' in preview:
+                    previous = {item['id']: item['outcome'] for item in preview['previous_objectives']}
+                    db.execute(objectives.insert(), [
+                        scope | dict(revision=revision, session_id=session_id, position=position,
+                                     outcome=item['outcome'], assessment_target=item['assessment_target'],
+                                     id=item['id'] if previous.get(item['id']) == item['outcome'] else str(uuid4()))
+                        for position, item in enumerate(preview['objectives'])
+                    ])
             db.execute(update(courses).filter_by(learner_id=owner, id=course_id).values(current_revision=revision))
             result = dict(preview, revision=revision, applied=True)
             if getattr(command, 'apply_to_current', False):

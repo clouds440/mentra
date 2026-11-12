@@ -44,6 +44,8 @@ export interface CourseSummary {
   status: 'ready' | CourseAttempt['status'];
   archived_at: string | null;
   lifecycle_version: number;
+  study_guidance?: LessonGuidance;
+  adaptive_guidance?: boolean;
 }
 
 export interface CourseLesson {
@@ -53,7 +55,7 @@ export interface CourseLesson {
   module_title: string;
   effort_minutes: number;
   assessment_requirement: 'none' | 'optional' | 'required';
-  objectives: { id: string; outcome: string }[];
+  objectives: { id: string; outcome: string; assessment_target?: boolean }[];
   sources: { document_id: string; title: string }[];
 }
 
@@ -84,6 +86,7 @@ export interface CourseStudyStats {
 }
 
 export interface CourseProgress {
+  guidance_adaptation_available?: boolean;
   stats?: (CourseStudyStats & { days_since_start: number; lesson_scores: Record<string, number> }) | null;
   course: CourseSummary;
   attempt: CourseAttempt | null;
@@ -96,6 +99,7 @@ export interface CourseProgress {
     missed_count?: number | null;
     blocked_by?: string[];
     guidance?: LessonGuidance;
+    guidance_source?: 'default' | 'manual' | 'adaptive';
     presented_objectives?: number;
     practiced_objectives?: number;
     covered_elsewhere?: boolean;
@@ -105,6 +109,7 @@ export interface CourseProgress {
   }[];
   activity: { id: string; session_id: string; kind: string; reason?: string; occurred_at: string }[];
   execution?: { id: string; session_id: string; kind: string } | null;
+  review_execution?: { id: string; session_id: string; kind: string } | null;
 }
 
 export type CourseAction = 'start' | 'complete' | 'skip' | 'revisit' | 'repeat' | 'waive';
@@ -202,6 +207,11 @@ export const planCourseLesson = (course: string, attempt: CourseAttempt, lesson:
   patch(`${base}/${course}/attempts/${attempt.id}/sessions/${lesson}/schedule`, { due_on: dueOn, expected_version: attempt.progress_version });
 export const changeCourseLifecycle = (course: CourseSummary, action: 'archive' | 'restore' | 'delete', confirmation?: string) =>
   post(`${base}/${course.id}/lifecycle`, { action, expected_version: course.lifecycle_version, confirmation });
+
+export const saveCourseGuidance = (course: CourseSummary, guidance: LessonGuidance, adaptive: boolean | undefined, operationId: string) =>
+  patch<Pick<CourseSummary, 'study_guidance' | 'adaptive_guidance' | 'lifecycle_version'>>(`${base}/${course.id}/guidance`, {
+    guidance, adaptive, operation_id: operationId, expected_version: course.lifecycle_version,
+  });
 export interface LessonRevision {
   operation_id: string;
   revision: number;
@@ -210,10 +220,18 @@ export interface LessonRevision {
   confirm?: string;
   apply_to_current?: boolean;
   move?: 'earlier' | 'later';
+  objectives?: { key: string | null; outcome: string; assessment_target: boolean }[];
 }
 export const changeLessonRevision = (course: string, lesson: string, command: LessonRevision) =>
   post<{ digest: string; revision: number; applied: boolean; adjacent_lesson?: string }>(
     `${base}/${course}/sessions/${lesson}/${command.confirm ? 'revision' : 'revision-preview'}`, command,
+  );
+
+export type ModuleRevision = Pick<LessonRevision, 'operation_id' | 'revision' | 'title' | 'move' | 'confirm'>;
+
+export const changeModuleRevision = (course: string, module: string, command: ModuleRevision) =>
+  post<{ digest: string; revision: number; applied: boolean; adjacent_module?: string }>(
+    `${base}/${course}/modules/${module}/${command.confirm ? 'revision' : 'revision-preview'}`, command,
   );
 
 

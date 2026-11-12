@@ -1,17 +1,20 @@
 import os
 import unittest
+from datetime import date, timedelta
 from uuid import uuid4
 
 from app.chat.repositories.postgres import ChatRepository
 from app.chat.schemas import SendTurn
 from app.chat.service import ConversationService
-from app.chat.repositories.tables import summary_jobs
+from app.chat.repositories.tables import summary_jobs, turns
 from sqlalchemy import select
 from app.core.exceptions import AppError
 from app.courses.curriculum import Curriculum
 from app.courses.repositories.teaching import CourseSend, CourseTeaching, course_mode, validated_observations
 from app.courses.repositories.progression import CourseProgression, SessionCommand, StartAttempt
 from app.courses.repositories.curriculum import CourseCurriculumRepository
+from app.courses.repositories.scheduling import CourseScheduling, PlanLesson
+from testing.course_fixtures import record_final_grade
 from test_course_curriculum import outline
 from testing.identities import learner_id
 from testing.postgres import PostgresSandbox
@@ -78,3 +81,47 @@ class CourseModeTests(unittest.IsolatedAsyncioTestCase):
             )))
         with self.assertRaises(AppError):
             teaching.resolve(learner_id('bob'), published.course_id, attempt_id)
+
+        next_lesson = progression.get(owner, published.course_id)['lessons'][1]['session_id']
+        record_final_grade(self.db, owner, published.course_id, attempt_id, lesson)
+        completed = progression.action(owner, published.course_id, attempt_id, lesson, SessionCommand(
+            operation_id=uuid4(), expected_version=2, action='complete',
+        ))
+        CourseScheduling(self.db.sessions, None).plan(owner, published.course_id, attempt_id, next_lesson, PlanLesson(
+            expected_version=completed['version'], due_on=date.today() + timedelta(days=10),
+        ))
+        view = progression.get(owner, published.course_id)
+        self.assertIsNone(view['execution'])
+        self.assertEqual(view['review_execution']['id'], started['execution_id'])
+        review = command.model_copy(update={
+            'client_turn_id': uuid4(), 'progress_version': view['attempt']['progress_version'],
+            'conversation_revision': result['conversation']['revision'], 'content': 'Why did I lose a mark?',
+        })
+        review_scope = teaching.resolve(owner, published.course_id, attempt_id, review)
+        review_capsule = teaching.capsule(review_scope, review.content)
+        self.assertTrue(review_capsule['reviewing'])
+        self.assertEqual(review_capsule['assessment_feedback']['earned'], 9)
+        self.assertEqual(review_capsule['assessment_feedback']['questions'][0]['feedback'], 'Give a specific example.')
+        self.assertNotIn('private fixture rubric', str(review_capsule['assessment_feedback']))
+
+        async def explain_score(messages, _, history_scope):
+            self.assertEqual(history_scope['course_attempt_id'], attempt_id)
+            return dict(role='assistant', content='Your feedback asks for a specific example.')
+
+        review_turn = SendTurn(conversation_id=review_scope.conversation_id, client_turn_id=review.client_turn_id,
+                               expected_revision=review.conversation_revision, content=review.content)
+        with course_mode(review_scope):
+            response = await service.send(owner, review_turn, explain_score, with_scope=True)
+        self.assertEqual(response['turn']['state'], 'SUCCEEDED')
+        with self.db.sessions() as db:
+            self.assertEqual(db.scalar(select(turns.c.course_execution_id).filter_by(
+                learner_id=owner, id=str(review.client_turn_id),
+            )), started['execution_id'])
+        self.assertEqual(progression.get(owner, published.course_id)['lessons'][1]['status'], 'not_started')
+        progression.action(owner, published.course_id, attempt_id, next_lesson, SessionCommand(
+            operation_id=uuid4(), expected_version=review.progress_version, action='start',
+        ))
+        new_version = progression.get(owner, published.course_id)['attempt']['progress_version']
+        with self.assertRaises(AppError):
+            teaching.capsule(teaching.resolve(owner, published.course_id, attempt_id,
+                                              review.model_copy(update={'progress_version': new_version})))

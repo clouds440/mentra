@@ -8,12 +8,15 @@ from uuid import UUID, uuid4
 from pydantic import Field
 from sqlalchemy import and_, cast, func, literal, select, update
 
+from app.core.config import settings
 from app.core.exceptions import AppError
 from app.chat.repositories.tables import conversations, turns
 from app.courses.repositories.assessment import qualifying_outcome
+from app.courses.repositories.adaptation import needs_reinforcement
 from app.courses.curriculum import Contract
 from app.courses.repositories.reading import CourseReader, same_revision
 from app.courses.repositories.scheduling import close_planned_lesson
+from app.courses.repositories.teaching import latest_closed_execution
 from app.courses.repositories.tables import activity, assessment_executions, attempts, attempt_sessions, courses, coverage, dependencies, executions, modules, objectives, occurrences, operations, revisions, sessions
 from app.db.owner_transactions import OwnerTransactions
 from app.rag.schemas import ChatSelection
@@ -38,6 +41,10 @@ class LessonGuidance(Contract):
     operation_id: UUID
     expected_version: int = Field(strict=True, ge=1)
     guidance: Literal['balanced', 'more_guidance', 'more_challenge']
+
+
+class CourseGuidance(LessonGuidance):
+    adaptive: bool | None = None
 
 
 class CourseProgression:
@@ -128,7 +135,8 @@ class CourseProgression:
             else:
                 attempt = current
             if not attempt:
-                return dict(course=dict(course), attempt=None, history=history, lessons=[], activity=[])
+                return dict(course=dict(course), attempt=None, history=history, lessons=[], activity=[],
+                            guidance_adaptation_available=settings.courses_adaptive_guidance_enabled)
             scope['attempt_id'] = attempt['id']
             missed = select(occurrences.c.session_id, func.max(occurrences.c.missed_at).label('last_missed_at'),
                             func.count().label('missed_count')).filter_by(**scope).where(
@@ -139,7 +147,8 @@ class CourseProgression:
                 dependencies.c.dependent_id == attempt_sessions.c.session_id, dependencies.c.kind == 'mandatory',
             ).scalar_subquery()
             rows = [dict(row) for row in db.execute(select(
-                attempt_sessions.c.session_id, attempt_sessions.c.status, attempt_sessions.c.guidance, sessions.c.title,
+                attempt_sessions.c.session_id, attempt_sessions.c.status, attempt_sessions.c.guidance,
+                attempt_sessions.c.guidance_source, sessions.c.title,
                 sessions.c.assessment_requirement, sessions.c.kind, modules.c.id.label('module_id'),
                 modules.c.title.label('module_title'),
                 occurrences.c.due_on, occurrences.c.missed_at, missed.c.last_missed_at, missed.c.missed_count,
@@ -155,9 +164,18 @@ class CourseProgression:
                 attempt_sessions.c.learner_id == owner, attempt_sessions.c.course_id == course_id,
                 attempt_sessions.c.attempt_id == attempt['id'],
             ).order_by(modules.c.position, sessions.c.position)).mappings()]
-            active_execution = db.execute(select(executions.c.id, executions.c.session_id, executions.c.kind).filter_by(
-                **scope, status='in_progress',
-            )).mappings().first()
+            current_execution = executions.c.status == 'in_progress'
+            visible_execution = current_execution
+            if history and history[0]['id'] == attempt['id'] and not course['archived_at']:
+                visible_execution |= and_(
+                    executions.c.id == latest_closed_execution(owner, course_id, attempt['id']).scalar_subquery(),
+                    executions.c.status == 'completed',
+                )
+            discussion = db.execute(select(
+                executions.c.id, executions.c.session_id, executions.c.kind, executions.c.status,
+            ).filter_by(**scope).where(visible_execution).order_by(current_execution.desc()).limit(1)).mappings().first()
+            active_execution = discussion if discussion and discussion['status'] == 'in_progress' else None
+            review_execution = discussion if discussion and discussion['status'] == 'completed' else None
             timeline = [dict(row) for row in db.execute(select(
                 activity.c.id, activity.c.session_id, activity.c.kind, activity.c.reason, activity.c.occurred_at,
             ).filter_by(**scope).order_by(activity.c.occurred_at.desc(), activity.c.id.desc()).limit(20)).mappings()]
@@ -198,7 +216,31 @@ class CourseProgression:
                     days_since_start=max(0, (self.clock() - began).days) if began else 0,
                 )
         return dict(course=dict(course), attempt=attempt, history=history, lessons=rows, activity=timeline,
-                    execution=dict(active_execution) if active_execution else None, stats=stats)
+                    execution=dict(active_execution) if active_execution else None, stats=stats,
+                    review_execution=dict(review_execution) if review_execution else None,
+                    guidance_adaptation_available=settings.courses_adaptive_guidance_enabled)
+
+    def set_course_guidance(self, owner, course_id, command):
+        with self.transactions.write(owner) as tx:
+            db = tx._session
+            course = db.execute(select(courses.c.archived_at, courses.c.lifecycle_version, courses.c.adaptive_guidance).filter_by(
+                learner_id=owner, id=course_id,
+            )).first()
+            if not course:
+                raise AppError('COURSE_NOT_FOUND', 'Course not found.', 404)
+            receipt, replay = self.receipt(tx, course_id, command, 'course-guidance')
+            if replay:
+                return replay
+            if course.archived_at or course.lifecycle_version != command.expected_version:
+                raise AppError('COURSE_REVISION_CONFLICT', 'Refresh the active course before changing its guidance.', 409)
+            if command.adaptive and not settings.courses_adaptive_guidance_enabled:
+                raise AppError('COURSE_ADAPTATION_DISABLED', 'Automatic guidance is currently unavailable.', 409)
+            adaptive = course.adaptive_guidance if command.adaptive is None else command.adaptive
+            result = dict(study_guidance=command.guidance, adaptive_guidance=adaptive,
+                          lifecycle_version=course.lifecycle_version + 1)
+            db.execute(update(courses).filter_by(learner_id=owner, id=course_id).values(**result))
+            db.execute(operations.insert().values(**receipt, result=result, created_at=self.clock()))
+            return result
 
     def assessment_status(self, owner, course_id, attempt_id, session_id, execution_id):
         with self.sessions_factory() as db:
@@ -230,7 +272,7 @@ class CourseProgression:
             if later or archived or kind != 'teaching' or not execution:
                 raise AppError('COURSE_GUIDANCE_UNAVAILABLE', 'Open an active teaching lesson before changing guidance.', 409)
             version = attempt['progress_version'] + 1
-            db.execute(update(attempt_sessions).filter_by(**scope).values(guidance=command.guidance))
+            db.execute(update(attempt_sessions).filter_by(**scope).values(guidance=command.guidance, guidance_source='manual'))
             db.execute(update(attempts).filter_by(learner_id=owner, course_id=course_id, id=attempt_id)
                        .values(progress_version=version))
             result = dict(session_id=session_id, guidance=command.guidance, version=version)
@@ -241,7 +283,9 @@ class CourseProgression:
         with self.transactions.write(owner) as tx:
             db = tx._session
             attempt = self.attempt(db, owner, course_id, attempt_id)
-            if db.scalar(select(courses.c.archived_at).filter_by(learner_id=owner, id=course_id)):
+            course = db.execute(select(courses.c.archived_at, courses.c.study_guidance, courses.c.adaptive_guidance)
+                                .filter_by(learner_id=owner, id=course_id)).one()
+            if course.archived_at:
                 raise AppError('COURSE_ARCHIVED', 'Restore the course before studying it.', 409)
             receipt, replay = self.receipt(tx, course_id, command, f'{attempt_id}:{session_id}')
             if replay:
@@ -265,14 +309,26 @@ class CourseProgression:
             now = self.clock()
             status = planned['status']
             execution_id = live['id'] if live and live['session_id'] == session_id else None
+            guidance = {}
             if action in ('start', 'revisit', 'repeat'):
                 if live:
                     raise AppError('COURSE_SESSION_ACTIVE', 'Finish or skip the current lesson first.', 409)
+                if db.scalar(select(turns.c.id).where(
+                    turns.c.learner_id == owner, turns.c.conversation_id == attempt['conversation_id'],
+                    turns.c.course_attempt_id == attempt_id, turns.c.state == 'RUNNING', turns.c.lease_until > now,
+                ).limit(1)):
+                    raise AppError('COURSE_RESPONSE_ACTIVE', 'Wait for the current lesson discussion to finish.', 409)
                 if action == 'start' and (status in STUDIED or attempt['status'] != 'in_progress'):
                     raise AppError('COURSE_SESSION_RESOLVED', 'Choose revisit or repeat for this lesson.', 409)
                 if action != 'start' and status not in ('completed', 'skipped', 'waived'):
                     raise AppError('COURSE_SESSION_UNSTUDIED', 'Start this lesson first.', 409)
-                self.require_prerequisites(db, plan_scope, attempt_id, lesson, policy.policy, policy.passing_percent)
+                prerequisites = self.require_prerequisites(db, plan_scope, attempt_id, lesson, policy.policy, policy.passing_percent)
+                if lesson['kind'] == 'teaching' and planned['guidance_source'] != 'manual':
+                    guidance = dict(guidance=course.study_guidance, guidance_source='default')
+                    if (action == 'start' and course.study_guidance == 'balanced' and course.adaptive_guidance
+                            and settings.courses_adaptive_guidance_enabled
+                            and needs_reinforcement(db, scope, prerequisites, now)):
+                        guidance = dict(guidance='more_guidance', guidance_source='adaptive', adapted_at=now)
                 execution_id = str(uuid4())
                 db.execute(executions.insert().values(
                     **scope, revision=attempt['revision'], id=execution_id, session_id=session_id,
@@ -318,7 +374,8 @@ class CourseProgression:
                 if action == 'complete':
                     status = 'completed'
                 event = 'completed' if action == 'complete' else 'skipped'
-            db.execute(update(attempt_sessions).filter_by(**scope, session_id=session_id).values(status=status, updated_at=now))
+            db.execute(update(attempt_sessions).filter_by(**scope, session_id=session_id)
+                       .values(status=status, updated_at=now, **guidance))
             db.execute(activity.insert().values(
                 **scope, id=str(uuid4()), revision=attempt['revision'], session_id=session_id, execution_id=execution_id,
                 kind=event, reason=command.reason if action in ('skip', 'waive') else None, occurred_at=now,
@@ -353,7 +410,7 @@ class CourseProgression:
             if index:
                 required.add(order[index-1].id)
         if not required:
-            return
+            return required
         statuses = dict(db.execute(select(attempt_sessions.c.session_id, attempt_sessions.c.status).filter_by(
             **scope, attempt_id=attempt_id,
         ).where(attempt_sessions.c.session_id.in_(required))).all())
@@ -383,3 +440,4 @@ class CourseProgression:
                                          passing_percent, lock=True)
             if not outcome or not outcome['qualified']:
                 raise AppError('COURSE_PREREQUISITE_REQUIRED', 'A prerequisite assessment needs review or another attempt.', 409)
+        return required

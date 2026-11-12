@@ -48,7 +48,7 @@ class MentraLLM:
                  if isinstance(self.model_factory, ModelFactory) else self.model_factory.get_model())
         if output_schema is not None:
             from urllib.parse import urlsplit
-            json_review=(source is PromptSource.ASSESSMENT_CHOICE_REVIEW and isinstance(self.model_factory,ModelFactory)
+            json_review=(source in (PromptSource.ASSESSMENT_CHOICE_REVIEW, PromptSource.COURSE_GENERATION) and isinstance(self.model_factory,ModelFactory)
                 and urlsplit(self.model_factory._settings.ai_base_url).hostname=='api.deepseek.com')
             return model.with_structured_output(output_schema, method="json_mode" if json_review else "function_calling",
                 **({'include_raw': True} if isinstance(self.model_factory, ModelFactory) else {}))
@@ -64,7 +64,11 @@ class MentraLLM:
             source is PromptSource.COURSE_GENERATION and output_schema is not None
             and isinstance(inputs, Mapping) and inputs.get('repair_format') == 'json_object'
         )
-        if text_repair:
+        from urllib.parse import urlsplit
+        course_json = (source is PromptSource.COURSE_GENERATION and output_schema is not None
+                       and isinstance(self.model_factory, ModelFactory)
+                       and urlsplit(self.model_factory._settings.ai_base_url).hostname == 'api.deepseek.com')
+        if text_repair or course_json:
             schema = json.dumps(output_schema.model_json_schema(), ensure_ascii=False, separators=(',', ':'))
             instruction = f'Return only one JSON object conforming to this JSON schema.\n{schema}'
             system_context = f'{system_context}\n{instruction}' if system_context else instruction
@@ -78,7 +82,7 @@ class MentraLLM:
                 raise ValueError('Invalid grading output reserve')
             config = effective.model_copy(update={'assessment_grading_output_tokens': output_tokens})
         tool_schema = None if text_repair else output_schema
-        cost = check_input(prepared, source, tools=[tool_schema] if tool_schema else None,
+        cost = check_input(prepared, source, tools=[tool_schema] if tool_schema and not course_json else None,
                            **({'config': config} if config else {}))
         reserve_workflow(source, cost, **({'config': config} if config else {}))
         model = self._model(source, tool_schema, output_tokens=output_tokens)

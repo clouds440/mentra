@@ -105,7 +105,9 @@ class OrchestrationService:
         course = recovery_scope.get('course_capsule')
         if course and self.learner is not None:
             from app.courses.learner_context import course_learner_context
-            prepare('course_learner', lambda: run_in_threadpool(course_learner_context, self.learner, owner, course['lesson']))
+            active_outcomes = [item['outcome'] for item in course.get('outcomes', ()) if item.get('current_lesson')]
+            lesson_query = '\n'.join([course['lesson'], *active_outcomes, query[:600]])
+            prepare('course_learner', lambda: run_in_threadpool(course_learner_context, self.learner, owner, lesson_query))
         if self.history is not None and self.history.profile is not None and 'profile' in modules:
             prepare('profile', lambda: read('profile_context', self.history.profile.prompt_context, owner))
         if self.history is not None and owner and hasattr(self.history, 'summary_context'):

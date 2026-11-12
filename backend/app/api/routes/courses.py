@@ -10,8 +10,8 @@ from app.courses.repositories.assessment import CourseAssessmentRequest
 from app.core.exceptions import AppError
 from app.courses.repositories.generation import GenerateCourse, PublishCourse
 from app.courses.repositories.lifecycle import CourseLifecycleCommand
-from app.courses.repositories.progression import LessonGuidance, SessionCommand, StartAttempt
-from app.courses.repositories.revision import ReviseLesson, RevisePolicy
+from app.courses.repositories.progression import CourseGuidance, LessonGuidance, SessionCommand, StartAttempt
+from app.courses.repositories.revision import ReviseLesson, ReviseModule, RevisePolicy
 from app.courses.repositories.teaching import CourseResume, CourseSend, course_mode, validated_observations
 from app.courses.repositories.scheduling import CourseScheduleSettings, PlanLesson
 from app.rag.schemas import ChatSelection
@@ -93,6 +93,12 @@ def session_action(course_id: UUID, attempt_id: UUID, session_id: UUID, command:
     return request.app.state.course_progression.action(
         identity.learner_id, str(course_id), str(attempt_id), str(session_id), command,
     )
+
+
+@router.patch('/{course_id}/guidance')
+def course_guidance(course_id: UUID, command: CourseGuidance, request: Request,
+                    identity=Depends(require_onboarded_identity)):
+    return request.app.state.course_progression.set_course_guidance(identity.learner_id, str(course_id), command)
 
 
 @router.patch('/{course_id}/attempts/{attempt_id}/sessions/{session_id}/guidance')
@@ -226,6 +232,18 @@ def preview_revision(course_id: UUID, session_id: UUID, command: ReviseLesson, r
 def apply_revision(course_id: UUID, session_id: UUID, command: ReviseLesson, request: Request,
                    identity=Depends(require_onboarded_identity)):
     return request.app.state.course_revisions.apply(identity.learner_id, str(course_id), str(session_id), command)
+
+
+@router.post('/{course_id}/modules/{module_id}/revision-preview')
+def preview_module_revision(course_id: UUID, module_id: UUID, command: ReviseModule, request: Request,
+                            identity=Depends(require_onboarded_identity)):
+    return request.app.state.course_revisions.preview(identity.learner_id, str(course_id), str(module_id), command)
+
+
+@router.post('/{course_id}/modules/{module_id}/revision')
+def apply_module_revision(course_id: UUID, module_id: UUID, command: ReviseModule, request: Request,
+                          identity=Depends(require_onboarded_identity)):
+    return request.app.state.course_revisions.apply(identity.learner_id, str(course_id), str(module_id), command)
 
 
 @router.post('/{course_id}/policy-preview')

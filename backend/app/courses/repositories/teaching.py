@@ -13,9 +13,10 @@ from sqlalchemy.dialects.postgresql import insert
 
 from app.core.exceptions import AppError
 from app.chat.schemas import ResumeTurn
+from app.assessments.repositories.course_outcomes import course_feedback
 from app.courses.curriculum import Contract
 from app.courses.repositories.generation import verify_sources
-from app.courses.repositories.tables import activity, attempts, attempt_sessions, courses, coverage, executions, objectives, sessions, sources
+from app.courses.repositories.tables import activity, assessment_executions, attempts, attempt_sessions, courses, coverage, executions, objectives, sessions, sources
 from app.rag.repositories.tables import chunks
 
 
@@ -43,6 +44,7 @@ class CourseModeScope:
     attempt_id: str
     execution_id: str | None = None
     progress_version: int | None = None
+    allow_review: bool = False
 
     def owns(self, owner, conversation_id):
         return owner == self.owner and conversation_id == self.conversation_id
@@ -60,13 +62,29 @@ def course_mode(scope):
         current_course_mode.reset(token)
 
 
+def latest_closed_execution(owner, course, attempt):
+    previous = executions.alias('previous_course_execution')
+    return select(previous.c.id).filter_by(
+        learner_id=owner, course_id=course, attempt_id=attempt,
+    ).where(previous.c.ended_at.is_not(None)).order_by(previous.c.ended_at.desc(), previous.c.id.desc()).limit(1)
+
+
 def authorize_turn(session, scope):
     later = attempts.alias('later_course_attempt')
+    eligible = (executions.c.status == 'in_progress') & (attempts.c.revision == executions.c.revision)
+    if scope.allow_review:
+        active = executions.alias('active_course_execution')
+        eligible |= and_(
+            executions.c.status == 'completed',
+            executions.c.id == latest_closed_execution(scope.owner, scope.course_id, scope.attempt_id).scalar_subquery(),
+            ~select(active.c.id).filter_by(learner_id=scope.owner, course_id=scope.course_id,
+                                           attempt_id=scope.attempt_id, status='in_progress').exists(),
+        )
     row = session.execute(select(executions, attempt_sessions.c.guidance).join(attempt_sessions, and_(
-        *(attempt_sessions.c[key] == executions.c[key] for key in ('learner_id', 'course_id', 'attempt_id', 'session_id', 'revision')),
+        *(attempt_sessions.c[key] == executions.c[key] for key in ('learner_id', 'course_id', 'attempt_id', 'session_id')),
     )).join(attempts, and_(
         attempts.c.learner_id == executions.c.learner_id, attempts.c.course_id == executions.c.course_id,
-        attempts.c.id == executions.c.attempt_id, attempts.c.revision == executions.c.revision,
+        attempts.c.id == executions.c.attempt_id, attempts.c.revision == attempt_sessions.c.revision,
     )).join(courses, and_(
         courses.c.learner_id == attempts.c.learner_id, courses.c.id == attempts.c.course_id,
     )).where(
@@ -74,7 +92,7 @@ def authorize_turn(session, scope):
         courses.c.archived_at.is_(None),
         executions.c.learner_id == scope.owner, executions.c.course_id == scope.course_id,
         executions.c.attempt_id == scope.attempt_id, executions.c.id == scope.execution_id,
-        executions.c.status == 'in_progress', attempts.c.status.in_(('in_progress', 'completed')),
+        eligible, attempts.c.status.in_(('in_progress', 'completed')),
         attempts.c.progress_version == scope.progress_version,
         ~select(later.c.id).where(
             later.c.learner_id == attempts.c.learner_id, later.c.course_id == attempts.c.course_id,
@@ -130,7 +148,8 @@ class CourseTeaching:
             if not conversation:
                 raise AppError('COURSE_ATTEMPT_NOT_FOUND', 'Course attempt not found.', 404)
         return CourseModeScope(owner, course_id, conversation, attempt_id,
-                               str(body.execution_id) if body else None, body.progress_version if body else None)
+                               str(body.execution_id) if body else None, body.progress_version if body else None,
+                               allow_review=isinstance(body, (CourseSend, CourseResume)))
 
     def background_scope(self, owner, conversation_id):
         with self.sessions() as db:
@@ -148,7 +167,13 @@ class CourseTeaching:
             lesson = db.execute(select(sessions.c.title, sessions.c.kind).filter_by(
                 **revision, id=execution['session_id'],
             )).one()
-            if lesson.kind == 'assessment_only':
+            reviewing = execution['status'] == 'completed'
+            operation = select(assessment_executions.c.operation_id).filter_by(
+                learner_id=scope.owner, course_id=scope.course_id, attempt_id=scope.attempt_id,
+                execution_id=execution['id'],
+            ).scalar_subquery()
+            feedback = course_feedback(db, scope.owner, operation)
+            if lesson.kind == 'assessment_only' and not feedback:
                 raise AppError('COURSE_ASSESSMENT_REQUIRED', 'Open this lesson’s assessment to study it.', 409)
             outcomes = [dict(row) for row in db.execute(select(objectives.c.id, objectives.c.outcome).filter_by(
                 **revision, session_id=execution['session_id'],
@@ -199,7 +224,8 @@ class CourseTeaching:
             verify_sources(db, scope.owner, expected)
             if any(not row['content'] for row in evidence):
                 raise AppError('COURSE_SOURCE_UNAVAILABLE', 'The lesson’s Library material is no longer readable.', 409)
-        return dict(lesson=lesson.title, guidance=execution['guidance'], outcomes=[dict(key=f'o{index}', id=item['id'], outcome=item['outcome'][:240],
+        return dict(lesson=lesson.title, guidance=execution['guidance'], reviewing=reviewing, assessment_feedback=feedback,
+                    outcomes=[dict(key=f'o{index}', id=item['id'], outcome=item['outcome'][:240],
                                                    current_lesson=item.get('current_lesson', False))
                                                 for index, item in enumerate(outcomes, 1)],
                     skipped=[row.title for row in dispositions if row.status == 'skipped'],

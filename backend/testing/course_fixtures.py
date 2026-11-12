@@ -11,7 +11,7 @@ from app.learner.engine import LearnerEngine
 from app.learner.schemas import ResolveLearningContextRequest
 
 
-def record_final_grade(sandbox, owner, course, attempt, lesson):
+def record_final_grade(sandbox, owner, course, attempt, lesson, *, earned=9, assistance='unknown'):
     context = LearnerEngine(sandbox.repository).resolve_learning_context(
         ResolveLearningContextRequest(learner_id=owner, name='Course progression fixture'),
     ).context_id
@@ -26,11 +26,14 @@ def record_final_grade(sandbox, owner, course, attempt, lesson):
         db.execute(assessments.insert().values(
             learner_id=owner, id=assessment, context_id=context, title='Final assessment fixture',
             purpose='verification', revision=1, created_at=stamp, operation_id=operation, fingerprint='fixture',
-            sources=[], questions=[dict(id=question, concept_ids=[target], validation=dict(state='valid'))],
+            sources=[], questions=[dict(id=question, concept_ids=[target], validation=dict(state='valid'),
+                                       prompt='Explain your reasoning.', marks=10, rubric='private fixture rubric')],
         ))
         db.execute(attempts.insert().values(
             learner_id=owner, id=str(uuid4()), assessment_id=assessment, operation_id=str(uuid4()),
-            attempt_number=1, revision=1, state='graded', created_at=stamp, answers={},
-            grades=[dict(question_id=question)], worker_attempts=0, evidence_status='none',
-            scoring=dict(adjusted_score=9, max_score=10),
+            attempt_number=1, revision=1, state='graded', created_at=stamp, submitted_at=stamp,
+            assistance=assistance, answers={},
+            grades=[dict(question_id=question, score=earned, feedback='Give a specific example.')],
+            worker_attempts=0, evidence_status='none',
+            scoring=dict(adjusted_score=earned, max_score=10),
         ))

@@ -1,10 +1,12 @@
 import os
 import unittest
 from uuid import uuid4
+from unittest.mock import patch
 
+from app.core.config import settings
 from app.core.exceptions import AppError
 from app.courses.curriculum import Curriculum
-from app.courses.repositories.progression import CourseProgression, LessonGuidance, SessionCommand, StartAttempt
+from app.courses.repositories.progression import CourseGuidance, CourseProgression, LessonGuidance, SessionCommand, StartAttempt
 from app.courses.repositories.curriculum import CourseCurriculumRepository
 from app.courses.repositories.reading import CourseReader
 from app.courses.repositories.teaching import CourseTeaching
@@ -113,3 +115,36 @@ class CourseProgressionTests(unittest.TestCase):
         with self.assertRaises(AppError) as blocked:
             self.change(1, lessons, 'start', 3)
         self.assertEqual(blocked.exception.code, 'COURSE_PREREQUISITE_REQUIRED')
+
+    def test_course_default_applies_at_lesson_start_and_manual_choice_wins(self):
+        lessons = self.start(outline())
+        command = CourseGuidance(operation_id=uuid4(), expected_version=1, guidance='more_challenge')
+        result = self.progress.set_course_guidance(self.owner, self.course_id, command)
+        self.assertEqual(result, self.progress.set_course_guidance(self.owner, self.course_id, command))
+        execution = self.change(0, lessons, 'start', 1)
+        self.assertEqual(self.progress.get(self.owner, self.course_id)['lessons'][0]['guidance'], 'more_challenge')
+        manual = LessonGuidance(operation_id=uuid4(), expected_version=2, guidance='more_guidance')
+        self.progress.set_guidance(self.owner, self.course_id, self.attempt_id, lessons[0]['session_id'], manual)
+        view = self.progress.get(self.owner, self.course_id)
+        self.assertEqual(view['lessons'][0]['guidance'], 'more_guidance')
+        self.assertEqual(view['lessons'][0]['guidance_source'], 'manual')
+        self.assertEqual(view['execution']['id'], execution['execution_id'])
+
+    def test_opted_in_guidance_requires_two_distinct_independent_prerequisite_grades(self):
+        for assistance, expected in (('independent', 'adaptive'), ('assisted', 'default')):
+            with self.subTest(assistance=assistance), patch.object(settings, 'courses_adaptive_guidance_enabled', True):
+                lessons = self.start(outline())
+                self.progress.set_course_guidance(self.owner, self.course_id, CourseGuidance(
+                    operation_id=uuid4(), expected_version=1, guidance='balanced', adaptive=True,
+                ))
+                for index, kind in enumerate(('independent', assistance)):
+                    self.change(index, lessons, 'start', index * 2 + 1)
+                    active = self.progress.get(self.owner, self.course_id)['lessons'][index]
+                    self.assertEqual(active['guidance_source'], 'default')
+                    record_final_grade(self.db, self.owner, self.course_id, self.attempt_id, active['session_id'],
+                                       earned=4, assistance=kind)
+                    self.change(index, lessons, 'complete', index * 2 + 2)
+                self.change(2, lessons, 'start', 5)
+                active = self.progress.get(self.owner, self.course_id)['lessons'][2]
+                self.assertEqual(active['guidance_source'], expected)
+                self.assertEqual(active['guidance'], 'more_guidance' if expected == 'adaptive' else 'balanced')

@@ -133,7 +133,7 @@ class CourseWorker:
                 elif isinstance(error, OutputParserException):
                     request = dict(request, repair=repair, repair_format='json_object')
                 else:
-                    request = dict(request, repair=repair)
+                    request = dict(request, repair=repair, validation_issue=error.message)
 
     async def generate_batches(self, job, brief, payload, evidence, checkpoint):
         if 'plan' in checkpoint:

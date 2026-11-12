@@ -26,6 +26,7 @@ class CourseReader:
             revisions.c.goal, revisions.c.policy, revisions.c.passing_percent, revisions.c.allow_waivers,
             func.coalesce(status, 'ready').label('status'),
             courses.c.archived_at, courses.c.lifecycle_version,
+            courses.c.study_guidance, courses.c.adaptive_guidance,
         ).join(revisions, and_(
             courses.c.learner_id == revisions.c.learner_id,
             courses.c.id == revisions.c.course_id,

@@ -61,7 +61,7 @@ test('finishing a lesson shows progress and a direct next step', async ({ page }
   await expect(page.getByText('Isolated forms completed. 1 lesson to go.')).toBeVisible();
   if (process.env.COURSE_SCREENSHOTS) await page.screenshot({ path: process.env.COURSE_SCREENSHOTS + '/course-lesson-complete-mobile.png', animations: 'disabled' });
   await expect(page.getByRole('progressbar', { name: 'Lessons completed' })).toHaveAttribute('aria-valuenow', '1');
-  await page.getByRole('button', { name: 'Continue to Medial forms' }).click();
+  await page.getByRole('button', { name: 'Start next lesson: Medial forms' }).click();
   await expect(page.getByRole('region', { name: 'Course Mode' })).toBeVisible();
   await expect(page.getByRole('list', { name: 'Lesson progress' }).getByText('Medial forms', { exact: true })).toBeVisible();
   const switcher = page.getByRole('group', { name: 'Chat mode' });

@@ -29,7 +29,13 @@ test('publishes, studies, and repeats a course through the real API and database
   await expect(page.getByRole('heading', { name: 'New course' })).toBeVisible();
   await page.getByRole('button', { name: title, exact: true }).click();
   await page.getByRole('button', { name: 'Start course', exact: true }).click();
+  await page.getByRole('button', { name: 'Course difficulty' }).click();
+  const difficulty = page.getByRole('dialog', { name: 'Course difficulty' });
+  await difficulty.getByRole('combobox', { name: 'Default for teaching lessons' }).click();
+  await difficulty.getByRole('option', { name: 'More challenge' }).click();
+  await difficulty.getByRole('button', { name: 'Save difficulty' }).click();
   await page.getByRole('button', { name: 'Start lesson', exact: true }).click();
+  await expect(page.getByRole('combobox', { name: 'Lesson guidance' })).toHaveText('More challenge');
   await expect(page.getByRole('button', { name: 'Finish lesson', exact: true })).toHaveCount(0);
   const queued = page.waitForResponse(response => response.request().method() === 'POST' && /courses\/.+\/assessment$/.test(response.url()));
   await page.getByRole('button', { name: 'Take final assessment', exact: true }).click();
@@ -68,6 +74,14 @@ test('publishes, studies, and repeats a course through the real API and database
   await page.getByRole('button', { name: 'Finish lesson', exact: true }).click();
   await expect(page.getByRole('progressbar', { name: 'Lessons completed' })).toHaveAttribute('aria-valuenow', '1');
   await expect(page.getByText('You’ve reached the end of this attempt.', { exact: false })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Lesson assessment' })).toBeVisible();
+  const question = page.getByRole('textbox', { name: 'Ask Mentra about this lesson' });
+  await question.fill('Why did I lose a mark in the final assessment?');
+  const submitted = page.waitForResponse(response => response.request().method() === 'POST' && response.url().endsWith('/mode/turns'));
+  await page.getByRole('button', { name: 'Send message' }).click();
+  expect((await submitted).status()).toBe(202);
+  await expect(page.getByText('Mentra is responding…', { exact: true })).toHaveCount(0, { timeout: 12_000 });
+  await expect(page.getByRole('progressbar', { name: 'Lessons completed' })).toHaveAttribute('aria-valuenow', '1');
   await page.getByRole('button', { name: 'Repeat course' }).click();
   await expect(page.getByRole('progressbar', { name: 'Lessons completed' })).toHaveAttribute('aria-valuenow', '0');
 

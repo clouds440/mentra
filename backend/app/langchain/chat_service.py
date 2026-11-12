@@ -101,6 +101,8 @@ class ChatService:
                         'title': capsule['lesson'], 'skipped': capsule['skipped'], 'missed': capsule['missed'],
                         'guidance': capsule['guidance'],
                         'learner': scope.get('course_learner'),
+                        'reviewing': capsule.get('reviewing', False),
+                        'assessment_feedback': capsule.get('assessment_feedback'),
                         'outcomes': [{key: value for key, value in item.items() if key != 'id'} for item in capsule['outcomes']],
                         'library_grounded': bool(capsule['library_document_ids']),
                     }

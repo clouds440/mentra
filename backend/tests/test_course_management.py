@@ -14,7 +14,7 @@ from app.courses.repositories.lifecycle import CourseLifecycle, CourseLifecycleC
 from app.courses.repositories.progression import CourseProgression, SessionCommand, StartAttempt
 from app.courses.repositories.reading import CourseReader
 from app.courses.repositories.curriculum import CourseCurriculumRepository
-from app.courses.repositories.revision import CourseRevisions, ReviseLesson, RevisePolicy
+from app.courses.repositories.revision import CourseRevisions, ObjectiveEdit, ReviseLesson, ReviseModule, RevisePolicy
 from app.courses.repositories.scheduling import CourseScheduleSettings, CourseScheduling, PlanLesson
 from app.courses.repositories.tables import executions
 from app.learner.activity_stats import LearningStatsReader
@@ -119,6 +119,39 @@ class CourseManagementTests(unittest.TestCase):
         self.assertEqual(updated['id'], original['id'])
         self.assertEqual(updated['title'], 'Read isolated letters')
         self.assertEqual(self.progress.get(self.owner, self.course.course_id)['lessons'][0]['title'], original['title'])
+
+    def test_revision_changes_objective_identity_and_keeps_the_prior_attempt(self):
+        owner, course = self.owner, self.course.course_id
+        started = self.progress.start(owner, course, StartAttempt(operation_id=uuid4(), revision=1))
+        original = self.reader.page(owner, course)['sessions'][0]
+        objective = original['objectives'][0]
+        service = CourseRevisions(self.db.sessions)
+        command = ReviseLesson(operation_id=uuid4(), revision=1, objectives=(
+            ObjectiveEdit(key=objective['id'], outcome='Identify three letters in isolation'),
+        ))
+        preview = service.preview(owner, course, original['id'], command)
+        confirmed = command.model_copy(update={'confirm': preview['digest']})
+        self.assertEqual(service.apply(owner, course, original['id'], confirmed)['revision'], 2)
+        changed = self.reader.page(owner, course)['sessions'][0]['objectives'][0]
+        self.assertEqual(changed['outcome'], 'Identify three letters in isolation')
+        self.assertNotEqual(changed['id'], objective['id'])
+        self.assertEqual(self.progress.get(owner, course, started['attempt_id'])['attempt']['revision'], 1)
+
+    def test_module_reorder_preserves_dependencies_and_allows_a_rename(self):
+        data = outline()
+        second = data['modules'][0]['sessions'].pop(1)
+        data['modules'].append(dict(key='connected', title='Connected letters', sessions=[second]))
+        course = CourseCurriculumRepository(self.db.sessions).publish_initial(
+            self.owner, uuid4(), Curriculum.model_validate(data),
+        ).course_id
+        module = self.reader.page(self.owner, course)['sessions'][-1]['module_id']
+        service = CourseRevisions(self.db.sessions)
+        command = ReviseModule(operation_id=uuid4(), revision=1, title='Reading connected forms')
+        with self.assertRaisesRegex(AppError, 'prerequisite'):
+            service.preview(self.owner, course, module, command.model_copy(update={'move': 'earlier'}))
+        preview = service.preview(self.owner, course, module, command)
+        service.apply(self.owner, course, module, command.model_copy(update={'confirm': preview['digest']}))
+        self.assertEqual(self.reader.page(self.owner, course)['sessions'][-1]['module_title'], 'Reading connected forms')
 
     def test_rebind_fences_stale_schedule_and_preserves_existing_work(self):
         owner, course = self.owner, self.course.course_id
