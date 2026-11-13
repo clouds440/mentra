@@ -416,6 +416,7 @@
 @layer components {
   .field-control { @apply min-h-9 rounded-control border border-border-strong bg-input px-3 py-2 text-sm text-foreground outline-none transition-colors duration-150 focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/30 disabled:cursor-not-allowed disabled:opacity-50; }
   .field-control[aria-invalid=true] { @apply border-danger; }
+  .field-control.course-goal-field:focus-visible { border-color: rgb(var(--border-strong)); box-shadow: none; }
   .overlay-panel { @apply border border-border-strong bg-popover text-foreground shadow-overlay; }
   .page-container { @apply mx-auto w-full max-w-5xl space-y-5 px-4 py-4 sm:px-6 sm:py-5 lg:px-8; padding-bottom: max(20px, env(safe-area-inset-bottom)); }
   .page-title { @apply text-2xl font-semibold tracking-tight text-heading sm:text-[28px]; line-height: 1.2; overflow-wrap: anywhere; }

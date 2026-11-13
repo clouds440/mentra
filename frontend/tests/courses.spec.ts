@@ -29,6 +29,14 @@ test('creates an outline with material mentions and pacing selected in the compo
   const form = page.getByRole('form', { name: 'Course setup' });
   const goal = form.getByRole('textbox', { name: 'What do you want to learn?' });
   await expect(goal).toHaveAttribute('placeholder', /Type @/);
+  await expect(goal).toHaveCSS('padding-left', '12px');
+  await page.keyboard.press('Tab');
+  await goal.focus();
+  await expect(goal).toHaveCSS('box-shadow', 'none');
+  for (const name of ['Lessons', 'Minutes per lesson']) {
+    await form.getByText(name, { exact: true }).click();
+    await expect(form.getByRole('combobox', { name, exact: true })).toHaveAttribute('aria-expanded', 'false');
+  }
   await goal.fill('Learn about forces @Motion');
   await expect(page.getByRole('option', { name: /Motion and forces/ })).toBeVisible();
   await goal.press('Enter');

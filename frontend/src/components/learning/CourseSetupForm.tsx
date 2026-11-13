@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useId, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import { AtSign } from 'lucide-react';
 import { Button, Input, Select, Textarea, buttonStyles } from '../ui';
@@ -37,6 +37,7 @@ export function CourseSetupForm({ onCreated, onCancel, inCourseMode = false, ini
   const goalRef = useRef<HTMLTextAreaElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const materialsRef = useRef<HTMLButtonElement>(null);
+  const labels = useId();
   function changeGoal(goal: string) {
     setDuplicate(undefined);
     setBrief(previous => ({ ...previous, goal }));
@@ -77,7 +78,7 @@ export function CourseSetupForm({ onCreated, onCancel, inCourseMode = false, ini
           placeholder="Describe your goal. Type @ to reference Library materials."
           aria-haspopup="listbox" aria-controls={mention.picker ? 'study-material-results' : undefined}
           aria-autocomplete="list" aria-activedescendant={mention.picker ? mention.activeOptionId : undefined}
-          className={inCourseMode ? 'min-h-14 resize-none border-0 bg-transparent px-0 focus-visible:border-0 focus-visible:ring-0' : undefined}
+          className="course-goal-field min-h-14 resize-none px-3 focus-visible:ring-0"
           onChange={event => {
             changeGoal(event.currentTarget.value);
             mention.updateMention(event.currentTarget.value, event.currentTarget.selectionStart);
@@ -94,12 +95,12 @@ export function CourseSetupForm({ onCreated, onCancel, inCourseMode = false, ini
         picker={mention.picker} query={mention.query} onQueryChange={mention.setQuery}
         onActiveOptionChange={mention.setActiveOptionId} onClose={mention.closePicker} onPick={mention.pickSource} />
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-        <label className="space-y-2"><span className="text-sm">Lessons</span><Select disabled={busy || !!brief.replacement?.session_id} value={brief.session_count} onChange={event => setBrief({ ...brief, session_count: Number(event.target.value) })}>
+        <div className="space-y-2"><span id={labels + '-lessons'} className="block text-sm">Lessons</span><Select aria-labelledby={labels + '-lessons'} disabled={busy || !!brief.replacement?.session_id} value={brief.session_count} onChange={event => setBrief({ ...brief, session_count: Number(event.target.value) })}>
           {includeCurrent(lessonOptions, brief.session_count).map(value => <option key={value} value={value}>{value}</option>)}
-        </Select></label>
-        <label className="space-y-2"><span className="text-sm">Minutes per lesson</span><Select disabled={busy} value={brief.minutes_per_session} onChange={event => setBrief({ ...brief, minutes_per_session: Number(event.target.value) })}>
+        </Select></div>
+        <div className="space-y-2"><span id={labels + '-duration'} className="block text-sm">Minutes per lesson</span><Select aria-labelledby={labels + '-duration'} disabled={busy} value={brief.minutes_per_session} onChange={event => setBrief({ ...brief, minutes_per_session: Number(event.target.value) })}>
           {includeCurrent(durationOptions, brief.minutes_per_session).map(value => <option key={value} value={value}>{value} min</option>)}
-        </Select></label>
+        </Select></div>
         <label className="col-span-2 space-y-2 sm:col-span-1"><span className="text-sm">Progression</span><Select value={brief.policy} disabled={busy || !!(brief.replacement?.module_id || brief.replacement?.session_id)} onChange={event => {
           const policy = event.target.value as CourseBrief['policy'];
           setBrief({ ...brief, policy, passing_percent: policy === 'linear_passing' ? 80 : null });
