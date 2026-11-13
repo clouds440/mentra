@@ -101,10 +101,10 @@ export function CourseSetupForm({ onCreated, onCancel, inCourseMode = false, ini
         <div className="space-y-2"><span id={labels + '-duration'} className="block text-sm">Minutes per lesson</span><Select aria-labelledby={labels + '-duration'} disabled={busy} value={brief.minutes_per_session} onChange={event => setBrief({ ...brief, minutes_per_session: Number(event.target.value) })}>
           {includeCurrent(durationOptions, brief.minutes_per_session).map(value => <option key={value} value={value}>{value} min</option>)}
         </Select></div>
-        <label className="col-span-2 space-y-2 sm:col-span-1"><span className="text-sm">Progression</span><Select value={brief.policy} disabled={busy || !!(brief.replacement?.module_id || brief.replacement?.session_id)} onChange={event => {
+        <div className="col-span-2 space-y-2 sm:col-span-1"><span id={labels + '-progression'} className="block text-sm">Progression</span><Select aria-labelledby={labels + '-progression'} value={brief.policy} disabled={busy || !!(brief.replacement?.module_id || brief.replacement?.session_id)} onChange={event => {
           const policy = event.target.value as CourseBrief['policy'];
           setBrief({ ...brief, policy, passing_percent: policy === 'linear_passing' ? 80 : null });
-        }}><option value="linear">In order</option><option value="nonlinear">Flexible</option><option value="linear_passing">With a passing score</option></Select></label>
+        }}><option value="linear">In order</option><option value="nonlinear">Flexible</option><option value="linear_passing">With a passing score</option></Select></div>
       </div>
       {brief.policy === 'linear_passing' && <label className="block max-w-40 space-y-2"><span className="text-sm">Passing score (%)</span><Input type="number" min={1} max={100} required disabled={busy} readOnly={!!(brief.replacement?.module_id || brief.replacement?.session_id)} value={brief.passing_percent || ''} onChange={event => setBrief({ ...brief, passing_percent: Number(event.target.value) })} /></label>}
       <div className="flex flex-wrap items-center justify-between gap-2">

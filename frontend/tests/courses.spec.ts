@@ -33,7 +33,7 @@ test('creates an outline with material mentions and pacing selected in the compo
   await page.keyboard.press('Tab');
   await goal.focus();
   await expect(goal).toHaveCSS('box-shadow', 'none');
-  for (const name of ['Lessons', 'Minutes per lesson']) {
+  for (const name of ['Lessons', 'Minutes per lesson', 'Progression']) {
     await form.getByText(name, { exact: true }).click();
     await expect(form.getByRole('combobox', { name, exact: true })).toHaveAttribute('aria-expanded', 'false');
   }
@@ -49,6 +49,13 @@ test('creates an outline with material mentions and pacing selected in the compo
   const formBox = (await form.boundingBox())!;
   expect(formBox.y + formBox.height).toBeGreaterThan(780);
   expect((await generate.boundingBox())!.x).toBeGreaterThan((await form.getByRole('button', { name: 'Cancel' }).boundingBox())!.x);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const dropdowns = ['Lessons', 'Minutes per lesson', 'Progression'].map(name =>
+    form.getByRole('combobox', { name, exact: true }));
+  await expect.poll(async () => {
+    const tops = await Promise.all(dropdowns.map(async dropdown => (await dropdown.boundingBox())!.y));
+    return Math.max(...tops) - Math.min(...tops);
+  }).toBeLessThan(1);
   await generate.click();
   await expect(page).toHaveURL(/courseDraft=new-draft/);
 });
