@@ -19,6 +19,7 @@ export interface StoredMessage extends ChatMessageData {
 }
 export interface PendingTurn {
   challenge_action?: ChallengeAction;
+  course_references?: string[];
   source_annotations?: import('./sourceAnnotations').SourceAnnotation[];
   timezone?: string;
   interaction_response?: import('./interactions').InteractionResponse;

@@ -7,7 +7,7 @@ import { assessmentGeneration, useAssessmentGeneration } from '../../stores/asse
 import type { GenerationJob, Assessment, ChatAssessmentCardData,AssessmentHydration } from '../../types/assessments';
 import { ChatAssessmentCard } from './ChatAssessmentCard';
 
-export function AssessmentGenerationCard({ id, title, onComplete,viewId }: { id: string; title: string;viewId?:string; onComplete?: (result: Assessment | ChatAssessmentCardData,hydration:AssessmentHydration,receivedAt?:number) => void }) {
+export function AssessmentGenerationCard({ id, title, onComplete,viewId, onAssessmentReady }: { id: string; title: string;viewId?:string; onAssessmentReady?: (assessmentId: string) => void; onComplete?: (result: Assessment | ChatAssessmentCardData,hydration:AssessmentHydration,receivedAt?:number) => void }) {
   const { job, error: progressError, unavailable, receivedAt } = useAssessmentGeneration(id);
   const [error, setError] = useState('');
   const [retrying, setRetrying] = useState(false);
@@ -23,6 +23,12 @@ export function AssessmentGenerationCard({ id, title, onComplete,viewId }: { id:
       completed.current = true; callback.current?.(job.result,job.hydration,receivedAt);
     }
   }, [job]);
+  useEffect(() => {
+    if (job?.state !== 'completed' || !job.result) return;
+    const result = job.result;
+    if ('assessment' in result && result.deleted) return;
+    onAssessmentReady?.('assessment' in result ? result.assessment.id : result.id);
+  }, [job, onAssessmentReady]);
   function publish(value: GenerationJob) { assessmentGeneration.accept(id, value); }
   async function retry() {
     if (retrying) return;

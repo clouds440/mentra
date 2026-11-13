@@ -262,12 +262,16 @@ class LearnerEngine:
             repository.add_relation(source_id, target_id, relation_type, confidence)
 
     def link_context_concept(self, learner_id: str, context_id: str, concept_id: str) -> None:
+        self.link_context_concepts(learner_id, context_id, [concept_id])
+
+    def link_context_concepts(self, learner_id: str, context_id: str, concept_ids: list[str]) -> None:
         with self.repository.transaction(learner_ids=[learner_id]) as repository:
             self.contexts.require(learner_id, context_id, repository)
-            canonical_id = repository.canonical_id(concept_id)
-            if repository.get_concept(canonical_id) is None:
-                raise LearnerError('Canonical concept not found')
-            repository.add_context_concept(context_id, canonical_id, learner_id=learner_id)
+            for concept_id in dict.fromkeys(concept_ids):
+                canonical_id = repository.canonical_id(concept_id)
+                if repository.get_concept(canonical_id) is None:
+                    raise LearnerError('Canonical concept not found')
+                repository.add_context_concept(context_id, canonical_id, learner_id=learner_id)
 
     def set_learning_goal(self, request: LearningGoalRequest) -> None:
         with self.repository.transaction(learner_ids=[request.learner_id]) as repository:

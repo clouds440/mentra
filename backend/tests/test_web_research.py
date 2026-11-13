@@ -19,7 +19,8 @@ class ResearchTests(unittest.IsolatedAsyncioTestCase):
             title='Evidence', excerpt='Verified fact', searched_at=NOW, images=[image]) for i in (1, 2)]
         scope = dict(web_sources=sources, _web_physical_calls=3, _research_physical_calls=1)
         self.assertEqual(web_evidence_context(scope, research_available=True), dict(
-            search_calls=3, research_calls=1, source_count=2, checked_image_count=1, research_available=True, research_dispatches_left=0))
+            search_calls=3, page_reads=0, page_read_results=[], research_calls=1, source_count=2,
+            checked_image_count=1, research_available=True, research_dispatches_left=0))
         self.assertEqual(web_evidence_context(dict(web_searches=[{'outcome': 'no_results'}]))['source_count'], 0)
 
     async def test_http_pool_is_reused_and_closed_by_provider_lifecycle(self):
@@ -68,7 +69,7 @@ class ResearchTests(unittest.IsolatedAsyncioTestCase):
         scope = {'conversation_id': 'chat', 'turn_id': 'turn', 'attempt': 1}
         budget = ToolBudget(max_result_tokens=4800, max_result_bytes=19200)
         tools = {tool.name: tool for tool in create_web_tools(service, 'owner', scope, budget)}
-        self.assertEqual(set(tools), {'web_search', 'web_research'})
+        self.assertEqual(set(tools), {'web_search', 'web_read', 'web_research'})
         search = await tools['web_search'].ainvoke({'query': 'Python releases'})
         commit_web_result(scope, search)
         research = await tools['web_research'].ainvoke({'query': 'Python releases'})

@@ -24,7 +24,8 @@ class ChatReadFacade:
             s.c.revision, s.c.through_sequence, c.c.updated_at,
             (c.c.message_count > s.c.through_sequence).label('has_newer_messages')).join(s,
                 and_(s.c.conversation_id == c.c.id, s.c.learner_id == c.c.learner_id)).where(
-            c.c.learner_id == owner, s.c.learner_id == owner, c.c.deleted_at.is_(None), c.c.archived_at.is_(None), c.c.pending_action.is_distinct_from('delete'),
+            c.c.learner_id == owner, s.c.learner_id == owner, c.c.deleted_at.is_(None), c.c.course_managed.is_(False),
+            c.c.archived_at.is_(None), c.c.pending_action.is_distinct_from('delete'),
             c.c.id != current_chat, s.c.revision > 0, s.c.through_sequence > 0,
             func.length(s.c.content).between(1, settings.chat_summary_max_characters),
             or_(vector.op('@@')(query), text_value.ilike(pattern, escape='\\'))
@@ -54,7 +55,8 @@ class ChatReadFacade:
         columns = [m.c.conversation_id, c.c.title, m.c.id.label('matched_message_id'), m.c.sequence, c.c.archived_at,
             m.c.role, snippet.label('snippet'), m.c.created_at]
         base = select(*columns).join(c, and_(c.c.id==m.c.conversation_id, c.c.learner_id==m.c.learner_id)).where(
-            m.c.learner_id==owner, c.c.deleted_at.is_(None), c.c.pending_action.is_distinct_from('delete'), m.c.role.in_(['user','assistant']))
+            m.c.learner_id==owner, c.c.deleted_at.is_(None), c.c.course_managed.is_(False),
+            c.c.pending_action.is_distinct_from('delete'), m.c.role.in_(['user','assistant']))
         if not include_archived:
             base = base.where(c.c.archived_at.is_(None))
         order = (m.c.created_at.desc(), m.c.id.desc())
@@ -82,7 +84,7 @@ class ChatReadFacade:
         # to the same snapshot. Search does not create a parallel transcript store.
         anchor = select(m.c.sequence).join(c, and_(c.c.id==m.c.conversation_id, c.c.learner_id==m.c.learner_id)).where(
             m.c.learner_id==owner, m.c.conversation_id==conversation_id, m.c.id==message_id,
-            c.c.deleted_at.is_(None), m.c.role.in_(['user','assistant'])).cte('anchor')
+            c.c.deleted_at.is_(None), c.c.course_managed.is_(False), m.c.role.in_(['user','assistant'])).cte('anchor')
         statement = select(m.c.id, m.c.role, m.c.content, m.c.created_at, m.c.metadata['source_annotations'].label('source_annotations'), c.c.title).join(c,
             and_(c.c.id==m.c.conversation_id, c.c.learner_id==m.c.learner_id)).where(m.c.learner_id==owner,
             m.c.conversation_id==conversation_id, c.c.deleted_at.is_(None), m.c.role.in_(['user','assistant']),

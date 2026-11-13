@@ -54,11 +54,23 @@ def create_app() -> FastAPI:
                 application.state.llm = MentraLLM(model_factory)
                 from app.db.admission import Admission
                 application.state.work_admission = Admission(get_session_factory(), settings=settings)
+                from app.courses.repositories.generation import CourseGeneration
+                from app.learner.activity_stats import LearningStatsReader
+                from app.courses.repositories.reading import CourseReader
+                from app.courses.repositories.progression import CourseProgression
+                from app.courses.repositories.revision import CourseRevisions
+                from app.courses.repositories.teaching import CourseTeaching
+                application.state.course_generation = CourseGeneration(get_session_factory(), require_review=True)
+                application.state.learning_stats_reader = LearningStatsReader(get_session_factory())
+                application.state.course_reader = CourseReader(get_session_factory())
+                application.state.course_progression = CourseProgression(get_session_factory())
+                application.state.course_revisions = CourseRevisions(get_session_factory())
                 from app.db.health import readiness
                 application.state.database_health_probe = lambda: readiness(get_session_factory())
                 from app.db.worker_status import queue_status
                 application.state.worker_health_probe = lambda: queue_status(get_session_factory())
                 application.state.learner_service = create_learner_engine(application.state.llm)
+                application.state.course_teaching = CourseTeaching(get_session_factory())
                 application.state.auth_service = create_auth_service()
                 application.state.student_profile_service = create_student_profile_service(model_factory, application.state.llm)
                 application.state.vector_store = vector_store
@@ -73,12 +85,23 @@ def create_app() -> FastAPI:
                     application.state.student_profile_service, application.state.learner_service)
                 from app.notifications.factory import create_notifications
                 application.state.notifications_service = create_notifications(get_session_factory())
+                from app.courses.repositories.scheduling import CourseScheduling
+                application.state.course_scheduling = CourseScheduling(get_session_factory(), application.state.notifications_service)
+                from app.courses.repositories.lifecycle import CourseLifecycle
+                application.state.course_lifecycle = CourseLifecycle(
+                    get_session_factory(), application.state.conversation_service.repository,
+                    application.state.notifications_service,
+                )
                 application.state.history_management.events.repository.notifications = application.state.notifications_service
                 from app.history_management.events.proposal_service import create_event_proposals
                 application.state.event_proposal_service = create_event_proposals(get_session_factory(), application.state.history_management.events,application.state.llm)
                 from app.assessments.service import create_assessments
                 application.state.assessment_service = create_assessments(get_session_factory(), application.state.llm,
                     application.state.learner_service, application.state.rag_service, application.state.student_profile_service,files=application.state.files_service)
+                from app.courses.repositories.assessment import CourseAssessments
+                application.state.course_assessments = CourseAssessments(
+                    get_session_factory(), application.state.assessment_service, application.state.learner_service,
+                )
                 from app.langchain.orchestration_service import OrchestrationService
                 from app.chat.attachments import AttachmentService
                 from app.chat.repositories.attachments import AttachmentRepository
@@ -88,7 +111,8 @@ def create_app() -> FastAPI:
                     rag=application.state.rag_service, learner=application.state.learner_service,
                     history=application.state.history_management, attachments=application.state.attachment_service,
                     event_proposals=application.state.event_proposal_service, assessments=application.state.assessment_service,
-                    web_search=application.state.web_search_service)
+                    web_search=application.state.web_search_service,
+                    course_generation=application.state.course_generation, course_reader=application.state.course_reader)
                 logger.info("Mentra backend started successfully.")
                 startup.outcome = 'success'
             yield

@@ -17,6 +17,7 @@ from app.api.routes.speech import router as speech_router
 from app.api.routes.files import router as files_router
 from app.api.routes.web_preview import router as web_preview_router
 from app.api.routes.workspace_pins import router as workspace_pins_router
+from app.api.routes.courses import router as courses_router
 
 api_router = APIRouter(prefix="/api/v1")
 api_router.include_router(files_router)
@@ -36,5 +37,6 @@ api_router.include_router(profile_router)
 api_router.include_router(rag_router)
 api_router.include_router(web_preview_router)
 api_router.include_router(workspace_pins_router)
+api_router.include_router(courses_router)
 from app.api.routes.challenge import router as challenge_router
 api_router.include_router(challenge_router)

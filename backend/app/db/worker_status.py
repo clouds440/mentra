@@ -28,8 +28,18 @@ def queue_status(sessions,clock=lambda:datetime.now(timezone.utc)):
     from app.files.tables import assets
     from app.learner.repositories.tables.maintenance import maintenance_jobs
     from app.challenge.repositories.tables import jobs as challenge_jobs
+    from app.courses.repositories.tables import assessment_executions as course_assessments, generation_jobs as courses, occurrences
+    from app.core.config import settings
+    switches = {
+        'course.generation': settings.courses_generation_enabled,
+        'course.reminders': settings.courses_reminders_enabled,
+        'course.assessment_reconciliation': settings.courses_reconciliation_enabled,
+    }
     stamp=clock()
     specs=[
+        ('course.generation',courses,courses.c.state.in_(['queued','running']) & (courses.c.expires_at>stamp),courses.c.available_at,courses.c.lease_until),
+        ('course.assessment_reconciliation',course_assessments,course_assessments.c.reconcile_at<=stamp,course_assessments.c.reconcile_at,None),
+        ('course.reminders',occurrences,occurrences.c.closed_at.is_(None) & (occurrences.c.next_at<=stamp),occurrences.c.next_at,None),
         ('learner.challenge',challenge_jobs,(challenge_jobs.c.attempts<3)&(challenge_jobs.c.state.in_(['queued','running'])|challenge_jobs.c.retry_at.is_not(None)),challenge_jobs.c.created_at,challenge_jobs.c.claim_until),
         ('learner.maintenance',maintenance_jobs,(maintenance_jobs.c.attempts<3) & (maintenance_jobs.c.state.in_(['queued','running']) | maintenance_jobs.c.retry_at.is_not(None)),maintenance_jobs.c.created_at,maintenance_jobs.c.claim_until),
         ('assessment.grading',attempts,attempts.c.state.in_(['submitted','grading']) | ((attempts.c.state=='failed') & attempts.c.retry_at.is_not(None)),attempts.c.created_at,attempts.c.claim_until),
@@ -51,6 +61,8 @@ def queue_status(sessions,clock=lambda:datetime.now(timezone.utc)):
         session.execute(text("SET LOCAL statement_timeout = '1s'"))
         seen=dict(session.execute(select(workers.c.role,workers.c.last_seen)).all())
         for role,table,pending,created,lease in specs:
+            if not switches.get(role, True):
+                continue
             active = func.count().filter(lease>stamp) if lease is not None else literal(0)
             count,oldest,leased=session.execute(select(func.count(),func.min(created),active).select_from(table).where(pending)).one()
             age=max(0,(stamp-oldest).total_seconds()) if oldest else 0
@@ -58,4 +70,8 @@ def queue_status(sessions,clock=lambda:datetime.now(timezone.utc)):
             fresh=heartbeat is not None and (stamp-heartbeat).total_seconds()<60
             status='idle' if not count else 'observed' if fresh else 'leased' if leased else 'stalled' if age>120 else 'starting'
             result.append(dict(queue=table.name,role=role,pending=count,oldest_seconds=round(age),active_leases=leased,status=status))
-    return dict(status='error' if any(row['status']=='stalled' for row in result) else 'ok',queues=result)
+    return dict(
+        status='error' if any(row['status']=='stalled' and not row['role'].startswith('course.') for row in result) else 'ok',
+        courses_degraded=any(row['status']=='stalled' and row['role'].startswith('course.') for row in result),
+        queues=result,
+    )

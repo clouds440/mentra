@@ -35,6 +35,9 @@ interface AppSidebarProps {
   mobileOpen: boolean;
   onCloseMobile: () => void;
   onNewChat: () => void;
+  courseMode?: boolean;
+  selectedCourse?: string | null;
+  onSelectCourse?: (id: string | null) => void;
 }
 
 export function AppSidebar({
@@ -45,6 +48,7 @@ export function AppSidebar({
   mobileOpen,
   onCloseMobile,
   onNewChat,
+  courseMode, selectedCourse, onSelectCourse,
 }: AppSidebarProps) {
   const { identity } = useAuth();
   const location = useLocation();
@@ -121,17 +125,18 @@ export function AppSidebar({
 
         <div className={cn('px-3 pt-4', collapsed && 'lg:px-1.5')}>
           <button
-            aria-label="Start a new chat"
+            aria-label={courseMode ? 'Open new course' : 'Start a new chat'}
             className={cn(
               'sidebar-new-chat flex h-10 w-full items-center gap-3 rounded-control border border-border bg-card px-3 text-sm font-medium text-heading transition-colors hover:border-border-strong hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
               collapsed && 'lg:justify-center lg:px-0',
             )}
             onClick={() => {
               setAccountOpen(false);
-              onNewChat();
+              if (courseMode) onSelectCourse?.(null);
+              else onNewChat();
               onCloseMobile();
             }}
-            title={collapsed ? 'New chat' : undefined}
+            title={collapsed ? courseMode ? 'New course' : 'New chat' : undefined}
             type="button"
           >
             <svg aria-hidden="true" className="h-[18px] w-[18px] shrink-0 text-heading" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
@@ -139,7 +144,7 @@ export function AppSidebar({
               <path d="m15 7 5-5 3 3-5 5-4 1 1-4Z" />
               <path d="m18 4 3 3" />
             </svg>
-            <span className={cn(collapsed && 'lg:hidden')}>New chat</span>
+            <span className={cn(collapsed && 'lg:hidden')}>{courseMode ? 'New course' : 'New chat'}</span>
           </button>
         </div>
 
@@ -177,9 +182,8 @@ export function AppSidebar({
           })}
         </nav>
 
-        {(!collapsed || !desktop) && (
-          <ConversationList onOpen={() => { setAccountOpen(false); onCloseMobile(); }} onNewChat={onNewChat} />
-        )}
+        {(!collapsed || !desktop) && <ConversationList onOpen={() => { setAccountOpen(false); onCloseMobile(); }} onNewChat={onNewChat}
+          courses={courseMode ? { selected: selectedCourse ?? null, onSelect: id => { onSelectCourse?.(id); setAccountOpen(false); onCloseMobile(); } } : undefined} />}
 
         <div className={cn('mt-auto shrink-0 p-3 pt-4', collapsed && 'lg:px-1.5')}>
           <div className="relative">

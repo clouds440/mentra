@@ -20,6 +20,10 @@ x-worker-database-budget: &worker-database-budget
   DATABASE_POOL_OVERFLOW: ${WORKER_DATABASE_POOL_OVERFLOW:-0}
 
 x-runtime-settings: &runtime-settings
+  COURSES_GENERATION_ENABLED: ${COURSES_GENERATION_ENABLED:-true}
+  COURSES_REMINDERS_ENABLED: ${COURSES_REMINDERS_ENABLED:-true}
+  COURSES_RECONCILIATION_ENABLED: ${COURSES_RECONCILIATION_ENABLED:-true}
+  COURSES_ADAPTIVE_GUIDANCE_ENABLED: ${COURSES_ADAPTIVE_GUIDANCE_ENABLED:-false}
   LEARNER_RANKING_MODE: ${LEARNER_RANKING_MODE:-adaptive}
   LEARNER_PERSONALIZATION_ENABLED: ${LEARNER_PERSONALIZATION_ENABLED:-true}
   LEARNER_CHALLENGE_ADAPTATION_ENABLED: ${LEARNER_CHALLENGE_ADAPTATION_ENABLED:-true}
@@ -294,6 +298,25 @@ services:
       LOG_EVENT_MAX_BYTES: ${LOG_EVENT_MAX_BYTES:-32768}
       LOG_HEALTH_REQUESTS: ${LOG_HEALTH_REQUESTS:-false}
       LOG_POLL_REQUESTS: ${LOG_POLL_REQUESTS:-false}
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL to a complete PostgreSQL connection URL}
+    volumes:
+      - ./logs/backend:/var/log/mentra
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  courses-worker:
+    <<: *backend-security
+    image: ${BACKEND_IMAGE:-mentra-backend}
+    restart: unless-stopped
+    command: ["python", "-m", "app.courses.worker"]
+    stop_grace_period: 175s
+    environment:
+      <<: [*worker-database-budget, *runtime-settings, *model-settings]
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      LOG_FORMAT: ${LOG_FORMAT:-console}
+      LOG_FILE_ENABLED: ${LOG_FILE_ENABLED:-true}
+      LOG_DIRECTORY: /var/log/mentra
       DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL to a complete PostgreSQL connection URL}
     volumes:
       - ./logs/backend:/var/log/mentra

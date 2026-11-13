@@ -13,7 +13,7 @@ class NotificationDraft(Contract):
     kind: str = Field(min_length=1, max_length=60)
     title: str = Field(min_length=1, max_length=200)
     body: str = Field(default='', max_length=1000)
-    target_kind: Literal['event', 'assessment', 'none'] = 'none'
+    target_kind: Literal['event', 'assessment', 'course', 'none'] = 'none'
     target_id: UUID | None = None
     due_at: AwareDatetime
 

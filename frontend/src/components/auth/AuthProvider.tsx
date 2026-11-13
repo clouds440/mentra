@@ -6,6 +6,7 @@ import { assessmentSession } from '../../stores/assessmentSession';
 import { assessmentGeneration } from '../../stores/assessmentGeneration';
 import { setRichContentOwner } from '../../lib/richContentCache';
 import { setAssessmentTargetOwner } from '../../services/assessmentTargetDraft';
+import { clearCourseVisit } from '../../services/courseVisit';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import * as authApi from '../../services/auth';
 import { ApiError } from '../../services/api';
@@ -28,6 +29,7 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 function setSessionOwner(owner: string | null) {
+  if (owner === null) clearCourseVisit();
   setRichContentOwner(owner);
   setPageCacheOwner(owner);
   setFileCacheOwner(owner);

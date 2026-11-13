@@ -7,11 +7,15 @@ x-production: &production
   LOG_FORMAT: ${LOG_FORMAT:-json}
   LOG_PARAMETER_DETAILS: ${LOG_PARAMETER_DETAILS:-false}
 
+x-course-rollout: &course-rollout
+  COURSES_GENERATION_ENABLED: ${COURSES_GENERATION_ENABLED:-false}
+  COURSES_ADAPTIVE_GUIDANCE_ENABLED: ${COURSES_ADAPTIVE_GUIDANCE_ENABLED:-false}
+
 services:
   backend:
     image: ${BACKEND_IMAGE:?Set a versioned backend release image}
     environment:
-      <<: *production
+      <<: [*production, *course-rollout]
       AUTH_COOKIE_SECURE: "true"
       FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:?Set the actual proxy source IP or CIDR}
     ports: !override
@@ -30,6 +34,10 @@ services:
   assessment-worker:
     image: ${BACKEND_IMAGE:?Set a versioned backend release image}
     environment: *production
+  courses-worker:
+    image: ${BACKEND_IMAGE:?Set a versioned backend release image}
+    environment:
+      <<: [*production, *course-rollout]
   events-worker:
     image: ${BACKEND_IMAGE:?Set a versioned backend release image}
     environment: *production

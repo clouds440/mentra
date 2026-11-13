@@ -14,12 +14,14 @@ from app.core.logging import workflow_logger
 @workflow_logger.connect_module(default_outcome='success')
 class OrchestrationService:
     """Shared AI coordination boundary; domain services retain validation and writes."""
-    def __init__(self, chat, *, rag=None, learner=None, history=None, attachments=None, event_proposals=None, assessments=None, web_search=None):
+    def __init__(self, chat, *, rag=None, learner=None, history=None, attachments=None, event_proposals=None, assessments=None, web_search=None,
+                 course_generation=None, course_reader=None):
         self.chat, self.rag, self.learner, self.history = chat, rag, learner, history
         self.attachments = attachments
         self.event_proposals = event_proposals
         self.assessments = assessments
         self.web_search = web_search
+        self.course_generation, self.course_reader = course_generation, course_reader
 
     async def generate_assessment(self, owner, request):
         if self.assessments is None: raise AppError('ASSESSMENT_UNAVAILABLE', 'Assessments are unavailable.', 503)
@@ -100,6 +102,12 @@ class OrchestrationService:
         if self.rag is not None and retrieval and (retrieval.document_ids or retrieval.context_ids or retrieval.mode != 'STANDARD' or retrieval.include_archived):
             prepare('source_selection', lambda: read('validate_study_selection', self.rag.validate_selection,
                 owner, retrieval, required=True))
+        course = recovery_scope.get('course_capsule')
+        if course and self.learner is not None:
+            from app.courses.learner_context import course_learner_context
+            active_outcomes = [item['outcome'] for item in course.get('outcomes', ()) if item.get('current_lesson')]
+            lesson_query = '\n'.join([course['lesson'], *active_outcomes, query[:600]])
+            prepare('course_learner', lambda: run_in_threadpool(course_learner_context, self.learner, owner, lesson_query))
         if self.history is not None and self.history.profile is not None and 'profile' in modules:
             prepare('profile', lambda: read('profile_context', self.history.profile.prompt_context, owner))
         if self.history is not None and owner and hasattr(self.history, 'summary_context'):
@@ -126,6 +134,8 @@ class OrchestrationService:
         async with workflow_logger.step('app.langchain.orchestration_service', 'context.prepare', input=dict(operation_count=len(preparations))):
             values = await gather_reads([action for _, action in preparations])
         prepared = dict(zip((key for key, _ in preparations), values))
+        if course and prepared.get('course_learner') is not None:
+            recovery_scope['course_learner'] = prepared['course_learner']
         if 'event_preferences' in prepared:
             recovery_scope['event_preferences'] = prepared.pop('event_preferences')
         await activity.emit('planning', 'completed', 'Your request is ready to process')
@@ -163,6 +173,8 @@ class OrchestrationService:
             history_scope['workflow_modules'] = modules
             history_scope['rag_service'] = self.rag
             history_scope['assessment_service'] = None if history_scope.get('stateless') else self.assessments
+            history_scope['course_generation'] = None if history_scope.get('stateless') else self.course_generation
+            history_scope['course_reader'] = self.course_reader
             history_scope['attachment_service'] = None if history_scope.get('stateless') else self.attachments
             history_scope['current_answer_text'] = query
             history_scope['chat_assessments'] = [dict(draft_id=card['id'], assessment_id=card['assessment_id'],
@@ -219,7 +231,7 @@ class OrchestrationService:
         if self.rag is None:
             references = dict(history_references=history_scope['history_references'], memory_references=history_scope['memory_references']) if history_scope else {}
             if history_scope:
-                references.update(event_proposals=history_scope.get('event_proposals', []), event_references=history_scope.get('event_references', []), assessment_cards=history_scope.get('assessment_cards', []), interactions=history_scope.get('interactions', []))
+                references.update(event_proposals=history_scope.get('event_proposals', []), event_references=history_scope.get('event_references', []), assessment_cards=history_scope.get('assessment_cards', []), interactions=history_scope.get('interactions', []), course_drafts=history_scope.get('course_drafts', []))
             return ChatResponse(role='assistant', content=reply, **warning_fields, **title_fields, **references)
         sources = history_scope.get('study_sources', []) if history_scope else []
         if history_scope and history_scope.get('retrieval_status'):
@@ -234,6 +246,7 @@ class OrchestrationService:
         # Unknown markers never become links. The UI only resolves the allowlisted tokens.
         return ChatResponse(role='assistant', content=reply, **title_fields, **warning_fields, sources=sources, citations=cited,
                             assessment_cards=history_scope.get('assessment_cards', []) if history_scope else [],
+                            course_drafts=history_scope.get('course_drafts', []) if history_scope else [],
                             interactions=history_scope.get('interactions', []) if history_scope else [],
                             event_proposals=history_scope.get('event_proposals', []) if history_scope else [],
                             event_references=history_scope.get('event_references', []) if history_scope else [],

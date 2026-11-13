@@ -80,11 +80,16 @@ test('dismissed suggestions remain visible after reload without per-card request
   await expect(page.getByRole('heading', { name: 'Already in the agenda' })).toHaveCount(0);
 });
 
-test('Learning defaults to all areas and can narrow to active areas', async ({ page }) => {
+test('Concepts focuses on topics and can narrow to active areas', async ({ page }) => {
   await workspace(page, false, true);
   const all = page.waitForRequest(request => new URL(request.url()).searchParams.get('all_contexts') === 'true' && request.url().includes('/learning/topics'));
   await page.goto('/progress');
   await all;
+  await expect(page.getByRole('tab', { name: 'Concepts' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('button', { name: 'Explore Motion and forces' })).toBeVisible();
+  for (const label of ['Topics in your learning areas', 'Practice suggestions', 'Review suggestions']) {
+    await expect(page.getByText(label, { exact: true })).toHaveCount(0);
+  }
   const filter = page.getByRole('combobox', { name: 'Learning context' });
   await expect(filter).toHaveText('All learning areas');
   await filter.click();

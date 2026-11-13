@@ -11,6 +11,7 @@ Documentation is grouped by the module or shared concern it describes. Each fold
 | [System audit and verified fixes](system/README.md) | Cross-module findings, implementation, comparative evidence and rollback. |
 | [Chat and interactive learning](chat/README.md) | Durable conversations, rich responses, questionnaires, saved search and UI interactions. |
 | [Assessments](assessments/README.md) | Practice, papers, answer sheets, grading, mistake/revision practice and recovery. |
+| [Courses](courses/README.md) | Course Mode, lesson assessment, progress, reminders and recovery. |
 | [Learning Progress and Learner Engine](learning/README.md) | Topics/subskills, evidence, mastery policies, recommendations and learner verification. |
 | [Profile and teaching preferences](profile/README.md) | Onboarding, calibration, user-owned teaching context and preference contracts. |
 | [Identity](identity/README.md) | Local authentication, sessions, account behavior and browser identity. |

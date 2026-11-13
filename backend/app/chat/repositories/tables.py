@@ -14,24 +14,34 @@ conversations = Table('chat_conversation', metadata,
     Column('revision', BigInteger, nullable=False), Column('message_count', BigInteger, nullable=False),
     Column('created_at', DateTime(timezone=True), nullable=False), Column('updated_at', DateTime(timezone=True), nullable=False),
     Column('deleted_at', DateTime(timezone=True)),
+    Column('course_managed', Boolean, nullable=False, server_default='false'),
     Column('archived_at', DateTime(timezone=True)), Column('pinned_at', DateTime(timezone=True)),
     Column('pending_action', Text), Column('pending_action_id', Uuid(as_uuid=False)),
     UniqueConstraint('learner_id', 'id'),
     CheckConstraint('revision >= 1 AND message_count >= 0', name='chat_revision'),
     CheckConstraint("(pending_action IS NULL) = (pending_action_id IS NULL) AND (pending_action IS NULL OR pending_action IN ('archive','unarchive','delete')) AND (archived_at IS NULL OR pinned_at IS NULL)", name='chat_organization_state'),
-    Index('idx_chat_recent', 'learner_id', 'updated_at', 'id'))
+    Index('idx_chat_recent', 'learner_id', 'updated_at', 'id'),
+    Index('idx_chat_archive', 'learner_id', 'archived_at', 'id',
+          postgresql_where=literal_column('deleted_at IS NULL AND archived_at IS NOT NULL')),
+    Index('idx_chat_pinned', 'learner_id', 'pinned_at', 'id',
+          postgresql_where=literal_column('deleted_at IS NULL AND pinned_at IS NOT NULL')))
 
 messages = Table('chat_message', metadata,
     Column('id', Uuid(as_uuid=False), primary_key=True), owner(),
+    Column('course_attempt_id', Uuid(as_uuid=False)),
     Column('conversation_id', Uuid(as_uuid=False), nullable=False), Column('sequence', BigInteger, nullable=False),
     Column('role', Text, nullable=False), Column('content', Text, nullable=False),
     Column('metadata', JSONB, nullable=False), Column('created_at', DateTime(timezone=True), nullable=False),
     ForeignKeyConstraint(['learner_id', 'conversation_id'], ['chat_conversation.learner_id', 'chat_conversation.id'], ondelete='CASCADE'),
     UniqueConstraint('conversation_id', 'sequence'), CheckConstraint('sequence > 0', name='chat_sequence'),
     CheckConstraint("role IN ('user', 'assistant', 'tool')", name='chat_role'),
-    Index('idx_chat_messages_owner', 'learner_id', 'conversation_id', 'sequence'))
+    Index('idx_chat_messages_owner', 'learner_id', 'conversation_id', 'sequence'),
+    Index('idx_chat_course_messages', 'learner_id', 'conversation_id', 'course_attempt_id', 'sequence',
+          postgresql_where=literal_column('course_attempt_id IS NOT NULL')))
 
 turns = Table('chat_turn', metadata,
+    Column('course_attempt_id', Uuid(as_uuid=False)),
+    Column('course_execution_id', Uuid(as_uuid=False)),
     Column('response_outcome', JSONB(none_as_null=True)), Column('orchestration_policy', Text),
     Column('recovery_state', JSONB(none_as_null=True)),
     Column('log_context', JSONB, nullable=True),
@@ -47,7 +57,9 @@ turns = Table('chat_turn', metadata,
     CheckConstraint("state IN ('RUNNING','SUCCEEDED','FAILED')", name='chat_turn_state'),
     UniqueConstraint('learner_id', 'id'),
     Column('attachment_ids', JSONB, nullable=False, server_default='[]'),
-    Index('idx_chat_turn_active', 'learner_id', 'conversation_id', 'state'))
+    Index('idx_chat_turn_active', 'learner_id', 'conversation_id', 'state'),
+    Index('idx_chat_course_turns', 'learner_id', 'conversation_id', 'course_attempt_id', 'user_sequence',
+          postgresql_where=literal_column('course_attempt_id IS NOT NULL')))
 Index('idx_chat_resume_expiry', turns.c.resume_until)
 
 sync_state = Table('chat_sync_state', metadata, owner(True),

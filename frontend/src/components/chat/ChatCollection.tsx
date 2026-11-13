@@ -53,7 +53,7 @@ export function ConversationRow({ chat, selecting, selected, onSelect, onToggle,
     try { if (await chatStore.remove(chat.id, chat)) { setDeleting(false); if (conversationId === chat.id) onNewChat(); } else setDeleteError('Could not delete this chat. Please try again.'); }
     finally { setBusy(false); }
   }
-  return <m.div layout={reduced ? false : 'position'} transition={{ type: 'spring', stiffness: 460, damping: 36 }} className={cn('chat-history-row group', selected && selecting && 'is-selected', pending && 'is-pending')} data-pending-action={pending || undefined}>
+  return <m.div layout={reduced ? false : 'position'} transition={{ type: 'spring', stiffness: 460, damping: 36 }} className={cn('chat-history-row group', selected && selecting && 'is-selected', pending && 'is-pending')} data-menu-open={menuOpen && !pending && !selecting && !editing ? true : undefined} data-pending-action={pending || undefined}>
     {pending ? <div className="chat-row-pending" aria-disabled="true"><span className="truncate">{chat.title}</span><Spinner className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /><span className="sr-only">{pending === 'delete' ? 'Deleting' : pending === 'archive' ? 'Archiving' : 'Unarchiving'} chat</span></div>
       : selecting ? <button type="button" role="checkbox" aria-checked={selected} aria-label={`Select ${chat.title}`} className="chat-row-select" onClick={onToggle}>
         <span aria-hidden="true" className="chat-selection-circle">{selected && <Check size={13} strokeWidth={2.5} />}</span><span className="truncate">{chat.title}</span>

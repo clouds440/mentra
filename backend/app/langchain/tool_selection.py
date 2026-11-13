@@ -14,7 +14,7 @@ class ExtendedWebEffort(BaseModel):
 
 class EnableModules(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    modules: list[Literal['history', 'memory', 'learner', 'events', 'rag', 'assessment', 'chat', 'web']] = Field(default_factory=list, max_length=3)
+    modules: list[Literal['history', 'memory', 'learner', 'events', 'rag', 'assessment', 'chat', 'web', 'courses']] = Field(default_factory=list, max_length=3)
     tool_names: list[str] = Field(default_factory=list, max_length=6)
     catalog_only: bool = False
     all_tools: bool = False
@@ -33,6 +33,8 @@ class ToolSelection:
         core = {'web_search', 'web_read', 'search_study_material', 'find_study_material', 'read_study_material', 'read_study_visual', 'assessment_generate', 'get_relevant_learner_context',
                 'get_study_recommendations', 'event_lookup'}
         self.active = core & self.by_name.keys()
+        if scope.get('course_capsule'):
+            self.active.update({'course_observe'} & self.by_name.keys())
         has_assessment = bool(scope.get('chat_assessments')) or any(row.get('role')=='assistant' and any(card.get('assessment') for card in
             (row.get('metadata') or {}).get('assessment_cards',[])) for row in scope.get('context_rows',[])[-8:])
         if has_assessment:

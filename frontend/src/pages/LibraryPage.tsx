@@ -12,9 +12,11 @@ import { libraryPage, pendingJob, materialError, transitionContext } from '../se
 import { MaterialSourceTab } from '../components/library/MaterialSourceTab';
 import { useSidePanelActions } from '../components/workspace/sidePanelState';
 import type { LearningContext, MaterialList } from '../types/rag';
+import { useAuth } from '../components/auth/AuthProvider';
 
 export function LibraryPage() {
   const navigate = useNavigate();
+  const { identity } = useAuth();
   const panel = useSidePanelActions();
   const [params, setParams] = useSearchParams();
   const requestedOffset = Number(params.get('offset'));
@@ -25,6 +27,8 @@ export function LibraryPage() {
   const query = params.get('query') ?? '';
   const view = params.get('view') === 'list' ? 'list' : 'grid';
   const [search, setSearch] = useState(query);
+  const [choosingCourse, setChoosingCourse] = useState(false);
+  const [courseMaterials, setCourseMaterials] = useState<{ id: string; title: string }[]>([]);
   useEffect(() => setSearch(query), [query]);
   function filterParams(values: Record<string, string>) { setParams({ archived: archive, ...(view === 'list' ? { view } : {}), ...(contextId ? { context: contextId } : {}), ...(query ? { query } : {}), ...values }); }
   const [list, setList] = useState<MaterialList>(); const [loadedQuery, setLoadedQuery] = useState('');
@@ -73,6 +77,24 @@ export function LibraryPage() {
       <div><h2>Your sources</h2><p>{visible ? `${visible.total} ${visible.total === 1 ? 'material' : 'materials'}${query ? ' matching your search' : ' in this view'}` : 'Finding your materials…'}</p></div>
       <div className="action-row"><Button variant="ghost" size="sm" onClick={() => refreshPage(refresh)}>Refresh</Button><ViewToggle label="Library view" view={view} onChange={value => { const next = new URLSearchParams(params); if (value === 'grid') next.delete('view'); else next.set('view', value); setParams(next, { replace: true }); }} /></div>
     </div>
+    <section aria-label="Course roadmap from materials" className="space-y-3">
+      {!choosingCourse ? <Button variant="secondary" disabled={!visible?.items.some(doc => doc.active_generation_id && !doc.archived)}
+        onClick={() => setChoosingCourse(true)}><BookOpen size={16} aria-hidden="true" /> Create course roadmap from materials</Button>
+      : <div className="workspace-panel space-y-3">
+        <p className="text-sm text-muted">Choose up to 20 ready materials.</p>
+        <ul className="space-y-2">{visible?.items.filter(doc => doc.active_generation_id && !doc.archived).map(doc => {
+          const selected = courseMaterials.some(item => item.id === doc.id);
+          return <li key={doc.id}><label className="flex items-center gap-2 text-sm"><input type="checkbox"
+            checked={selected} disabled={!selected && courseMaterials.length >= 20} onChange={() => setCourseMaterials(previous =>
+              selected ? previous.filter(item => item.id !== doc.id) : [...previous, { id: doc.id, title: doc.title }])} />
+            <span dir="auto">{doc.title}</span></label></li>;
+        })}</ul>
+        {courseMaterials.length > 0 && <p className="text-sm text-muted">{courseMaterials.length} selected</p>}
+        <div className="flex flex-wrap gap-2"><Button disabled={!courseMaterials.length || !identity} onClick={() => {
+          navigate('/', { state: { courseHandoff: { owner: identity?.learner_id, key: crypto.randomUUID(), materials: courseMaterials } } });
+        }}>Continue in chat</Button><Button variant="ghost" onClick={() => { setChoosingCourse(false); setCourseMaterials([]); }}>Cancel</Button></div>
+      </div>}
+    </section>
     {!visible && !error && <PageSkeleton />}
     {visible?.items.length === 0 && <WorkspaceEmpty title={query ? 'No sources match your search' : archive === 'archived' ? 'No archived material' : 'Make room for your first source'} description="Add your notes, a document, or an image. Then explore it with Mentra in chat." icon={FolderOpen} action={archive !== 'archived' && <Button variant="secondary" onClick={() => navigate('/library/new')}>Add your first material</Button>} />}
     <ul className="workspace-grid library-materials" data-view={view}>{visible?.items.map(doc => { const job = pendingJob(doc); return <li key={doc.id} className="workspace-item library-material"><div className="flex items-center justify-between gap-3"><span className="library-file-icon"><FileText size={21} strokeWidth={1.5} aria-hidden="true" /></span><span className={`library-material-status ${job ? 'is-preparing' : doc.active_generation_id ? 'is-ready' : ''}`}>{job ? 'Preparing' : doc.active_generation_id ? 'Ready to study' : doc.jobs[0]?.error ? 'Needs attention' : 'Pending'}{doc.archived ? ' · Archived' : ''}</span></div><div className="min-w-0"><button type="button" className="library-material-title inline-flex items-baseline gap-2 text-left" title="Open in side panel" onClick={() => panel?.open({

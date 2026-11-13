@@ -217,7 +217,15 @@ class ChatSummaryConsumer:
             return False
         with workflow_logger.workflow('chat.summarize') as execution:
             try:
-                more = await self.summaries.refresh(claim['learner_id'], claim['conversation_id'], durable=True)
+                owner, chat = claim['learner_id'], claim['conversation_id']
+                if claim.get('course_managed'):
+                    from app.courses.repositories.teaching import CourseTeaching, course_mode
+                    teaching = CourseTeaching(self.jobs.sessions)
+                    scope = await dispatch(teaching.background_scope, owner, chat)
+                    with course_mode(scope):
+                        more = await self.summaries.refresh(owner, chat, durable=True)
+                else:
+                    more = await self.summaries.refresh(owner, chat, durable=True)
                 await run_in_threadpool(self.jobs.finish, claim, more=bool(more))
                 execution.outcome = 'success'
             except SummaryDeferred as error:

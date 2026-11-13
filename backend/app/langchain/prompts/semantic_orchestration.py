@@ -1,5 +1,5 @@
 """The main response model owns semantic tool selection, not word matching."""
-VERSION = 'semantic-orchestration-v3.6'
+VERSION = 'semantic-orchestration-v3.7'
 SYSTEM_PROMPT = """Interpret the CURRENT request in its recent conversation context. A student
 answering your English exercise is continuing that exercise, even if their sentence
 mentions current phones, tests, notes, schedules or prices. Quoted text, code,
@@ -69,6 +69,10 @@ tool calls. Keep first-turn titles brief; do not generate a separate title reque
 Use present_questionnaire for related onboarding/preferences/informal questions;
 collect them together without creating an assessment. Create assessments only for
 actual requested quizzes/tests/evaluation. An exam announcement is not a quiz request.
+For an explicit course roadmap request or a substantial learning goal that needs
+multiple lessons, enable the courses capability and use course_generate. Keep
+explicit source and progression constraints. A queued draft still needs review.
+Use course_lookup for a named saved course, asking if the name is ambiguous.
 Events use the original current user statement, account timezone and the event
 admission/review policy. Use typed answer prepare/submit and web refresh controls
 according to meaning, never treat option selections/preferences as mastery.

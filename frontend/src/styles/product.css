@@ -77,9 +77,6 @@
 .library-material-title { display: inline-flex; align-items: baseline; font-size: 18px; font-weight: 550; letter-spacing: -.025em; }
 .library-context-tags span { border-radius: 5px; background: rgb(var(--surface)); }
 .library-material-actions { padding-top: 1rem; border-color: rgb(var(--border) / .6); }
-.learning-metrics { gap: 0; border-block: 1px solid rgb(var(--border)); }
-.workspace-page .learning-metrics > .workspace-panel { background: transparent; border: 0; border-radius: 0; padding: 1.5rem; }
-.workspace-page .learning-metrics > .workspace-panel + .workspace-panel { border-left: 1px solid rgb(var(--border)); }
 
 /* A calm chat canvas and clear, human starting points. */
 .chat-welcome { width: min(100%, 720px); min-height: 100%; margin-inline: auto; padding: clamp(4.5rem, 10vh, 7rem) 1.5rem 2.5rem; display: flex; flex-direction: column; justify-content: center; }
@@ -204,8 +201,6 @@
   .workspace-page .page-section { padding: 1.5rem 0; }
   .workspace-page .workspace-tabs-track { gap: 1.25rem; }
   .workspace-page .workspace-item { padding: 1.25rem; }
-  .workspace-page .learning-metrics > .workspace-panel { padding: 1rem 0; }
-  .workspace-page .learning-metrics > .workspace-panel + .workspace-panel { border-left: 0; border-top: 1px solid rgb(var(--border)); }
   .chat-welcome { padding: 5rem 1.25rem 1.5rem; justify-content: center; }
   .chat-welcome h1 { font-size: clamp(2.5rem, 9vw, 3.3rem); margin-top: 1.25rem; }
   .welcome-description { margin-top: 1rem; font-size: 13px; }
@@ -242,8 +237,10 @@
 .chat-pinned-heading { display: flex; align-items: center; gap: .75rem; min-height: 40px; padding-inline: .75rem; color: rgb(var(--muted)); font-size: 14px; font-weight: 400; }
 .chat-history-row { position: relative; min-width: 0; margin-block: .25rem; border-radius: 9px; transition: background-color 140ms, opacity 140ms; }
 .chat-row-link { display: block; width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-radius: inherit; padding: .6rem .75rem; color: rgb(var(--muted)); font-size: 12px; user-select: none; -webkit-touch-callout: none; }
-.chat-history-row:hover .chat-row-link, .chat-history-row:focus-within .chat-row-link { padding-right: 2.5rem; }
+.chat-history-row:hover .chat-row-link, .chat-history-row:focus-within .chat-row-link, .chat-history-row[data-menu-open] .chat-row-link { padding-right: 2.5rem; }
 .chat-row-link:hover, .chat-history-row:focus-within .chat-row-link { background: rgb(var(--hover)); color: rgb(var(--heading)); }
+.chat-history-row[data-menu-open] .chat-row-link { background: rgb(var(--accent) / .16); box-shadow: inset 0 0 0 1px rgb(var(--accent) / .65); color: rgb(var(--heading)); }
+.chat-row-actions .history-action[aria-expanded="true"] { background: rgb(var(--hover)); color: rgb(var(--heading)); }
 .chat-history-row, .chat-row-link, .chat-row-select, .chat-row-pending { border-radius: 8px; }
 .chat-row-link:focus-visible, .chat-row-select:focus-visible { outline: 2px solid rgb(var(--accent)); outline-offset: -2px; }
 .chat-row-actions { position: absolute; right: .25rem; top: 50%; transform: translateY(-50%); opacity: 0; pointer-events: none; transition: opacity 120ms; }
@@ -274,4 +271,4 @@
   .chat-row-select, .chat-row-link, .chat-row-pending { min-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) { .chat-history-row, .chat-selection-circle, .chat-row-actions { transition: none; } }
-@media (forced-colors: active) { .is-selected .chat-selection-circle { background: Highlight; color: HighlightText; } .chat-history-row.is-selected { outline: 1px solid Highlight; } }
+@media (forced-colors: active) { .is-selected .chat-selection-circle { background: Highlight; color: HighlightText; } .chat-history-row.is-selected { outline: 1px solid Highlight; } .chat-history-row[data-menu-open] .chat-row-link { outline: 1px solid Highlight; outline-offset: -1px; } }

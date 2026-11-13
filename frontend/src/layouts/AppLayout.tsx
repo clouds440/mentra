@@ -1,5 +1,5 @@
 import { PanelLeft } from 'lucide-react';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router';
 import { AppSidebar } from '../components/navigation/AppSidebar';
 import { NotificationBell } from '../components/notifications/NotificationBell';
@@ -11,6 +11,7 @@ import { PinnedSourcesProvider } from '../components/workspace/PinnedSources';
 import { AnnotationDraftProvider, useResetNewChatExcerpts } from '../components/workspace/SourceAnnotations';
 import { SidePanelProvider } from '../components/workspace/sidePanelState';
 import { ChatManagementFeedback } from '../components/chat/ChatCollection';
+import { lastVisitedCourse, rememberCourseVisit } from '../services/courseVisit';
 
 export function AppLayout() {
   const { identity } = useAuth();
@@ -18,6 +19,7 @@ export function AppLayout() {
 }
 
 function AppWorkspace() {
+  const owner = useAuth().identity?.learner_id;
   const location = useLocation();
   const navigate = useNavigate();
   const sidebar = useResizableSidebar();
@@ -25,6 +27,16 @@ function AppWorkspace() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [newChatKey, setNewChatKey] = useState(0);
   const [newChatPending, setNewChatPending] = useState(false);
+  const lastCourse = useRef<string | null>(lastVisitedCourse(owner));
+  const [selectedCourse, setSelectedCourse] = useState<string | null>(null);
+  const courseMode = location.pathname === '/' && new URLSearchParams(location.search).get('mode') === 'course';
+  const selectCourse = useCallback((id: string | null) => {
+    if (id) { lastCourse.current = id; rememberCourseVisit(owner, id); }
+    setSelectedCourse(id);
+  }, [owner]);
+  const enterCourseMode = useCallback(() => {
+    setSelectedCourse(lastCourse.current);
+  }, []);
   // Router transitions and local state can commit separately. Keep the old
   // composer inert until the destination and its draft reset have committed.
   useLayoutEffect(() => { setNewChatPending(false); }, [location.key]);
@@ -42,7 +54,8 @@ function AppWorkspace() {
     setNewChatKey((key) => key + 1);
     navigate('/');
   }, [navigate, resetExcerpts]);
-  const chatContext = useMemo(() => ({ newChatKey, newChatPending, startNewChat }), [newChatKey, newChatPending, startNewChat]);
+  const chatContext = useMemo(() => ({ newChatKey, newChatPending, startNewChat, selectedCourse, enterCourseMode }),
+    [newChatKey, newChatPending, startNewChat, selectedCourse, enterCourseMode]);
 
   return (
     <div className={`product-workspace relative flex h-dvh min-h-0 overflow-hidden bg-background text-foreground ${sidebar.resizing ? 'select-none' : ''}`}>
@@ -55,6 +68,9 @@ function AppWorkspace() {
         mobileOpen={mobileOpen}
         onCloseMobile={() => setMobileOpen(false)}
         onNewChat={startNewChat}
+        courseMode={courseMode}
+        selectedCourse={selectedCourse}
+        onSelectCourse={selectCourse}
       />
       <div id="workspace-content" className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <div className={`pointer-events-none absolute inset-x-0 top-0 z-30 flex items-start justify-between gap-3 p-3 sm:px-5 ${isChat ? 'chat-floating-controls' : ''}`} aria-label="Workspace controls">

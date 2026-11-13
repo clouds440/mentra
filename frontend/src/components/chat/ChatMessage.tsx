@@ -104,6 +104,7 @@ export const ChatMessage = memo(function ChatMessage({ message, reveal = false, 
             {message.conversation_id && message.interactions?.filter(card => !grouped || !inputCards.some(input => input.id === card.id)).map(card => <ChoiceCard key={card.id} card={card} messageId={message.id} conversationId={message.conversation_id!} />)}
             {!!message.event_proposals?.length && <div className="chat-domain-card">{message.event_proposals.map(proposal => <EventProposalCard key={proposal.id} initial={proposal} />)}</div>}
             {!!message.assessment_cards?.length && <div className="chat-domain-card"><Suspense fallback={<Skeleton variant="card" />}>{message.assessment_cards.map(card => 'generation_job_id' in card ? <AssessmentGenerationCard key={card.id} id={card.generation_job_id} title={card.title} viewId={assessmentViewKey(message.conversation_id??'',message.sequence??message.id,card.generation_job_id)} /> : <ChatAssessmentCard key={card.attempt_id ?? card.id ?? card.assessment_id} initial={card} viewId={assessmentViewKey(message.conversation_id??'',message.sequence??message.id,card.id??card.assessment_id??card.assessment.id)} />)}</Suspense></div>}
+            {message.course_drafts?.map(draft => <Link key={draft.id} to={`/progress?tab=courses&courseDraft=${encodeURIComponent(draft.id)}`} className={buttonStyles({ variant: 'secondary', size: 'sm' })}>View course draft</Link>)}
             {!!message.event_references?.length && <div className="mt-3 flex flex-wrap gap-3">{message.event_references.map(event => <Link key={event.id} className={buttonStyles({ variant: 'secondary', size: 'sm', className: 'max-w-full text-left' })} to={`/progress?tab=events&event=${event.id}`}>{event.title}</Link>)}</div>}
             <ChatSourceButtons message={message} />
             {!!message.content.trim() && <CopyResponse content={message.content} />}
@@ -112,6 +113,10 @@ export const ChatMessage = memo(function ChatMessage({ message, reveal = false, 
         ) : (
           <>{message.conversation_id && !!message.attachments?.length && <div className="flex max-w-full flex-wrap justify-end gap-3">{message.attachments.map(file => <ChatAttachmentCard key={file.id} file={file} conversationId={message.conversation_id!} />)}</div>}
           <SourceAnnotationChips annotations={message.source_annotations} />
+          {!!message.course_references?.length && <div className="flex max-w-full flex-wrap justify-end gap-1" aria-label="Referenced courses">
+            {message.course_references.map(course => <Link key={course.id} to={`/progress?tab=courses&course=${encodeURIComponent(course.id)}`}
+              className={buttonStyles({ variant: 'ghost', size: 'sm', className: 'max-w-full' })}><span dir="auto" className="truncate">{course.title}</span></Link>)}
+          </div>}
           {!!message.content.trim() && <><div data-chat-excerpt="Your message" className="max-w-full rounded-2xl border border-border bg-message px-4 py-3"><MarkdownContent content={message.content} /></div><CopyResponse content={message.content} subject="message" /></>}</>
         )}
       </div>
