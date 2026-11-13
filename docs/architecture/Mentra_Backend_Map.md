@@ -327,7 +327,7 @@ Versions below are repository pins, not an installed-environment audit. Direct d
 | Runtime / external service | Repository selection | Role |
 | :--- | :--- | :--- |
 | Python | `python:3.12-slim` backend image | Production application/worker runtime. |
-| PostgreSQL | Hosted DATABASE_URL or optional `postgres:17` Compose profile | Canonical relational records, jobs, leases, quota/receipts and graph checkpoints. |
+| PostgreSQL | `DATABASE_URL` selects the database. `LOCAL_DB_ENABLED=true` starts bundled `postgres:17`. | Canonical relational records, jobs, leases, quota/receipts and graph checkpoints. |
 | Qdrant | Configured service/collection; server version not pinned by this Compose file | Derived vector index; model/dimension identity checked by application. |
 | Cloudinary | Configured private namespace; credentials server-only | Original storage behind FilesService; no production fallback local/blob store. |
 | Tesseract + English data | System packages in Dockerfile | Local English image OCR. |
@@ -1234,7 +1234,7 @@ Legacy `external_identity` and `worker_health` mappings remain for schema/data c
 | events-worker | `python -m app.history_management.events.worker` | Reminder publication plus bounded session/unsent-attachment/memory maintenance; no model/embedding initialization. |
 | summarizer | `python -m app.summarization.worker` | Memory-summary and chat-summary queues; one model instance, bounded slots, alternating queue priority, expiry sweep and retry/diagnostics CLI. |
 | files-worker | `python -m app.files.worker` | Private-file expiry/deletion/orphan reconciliation and retry; no model/OCR/embedding initialization. |
-| Optional local PostgreSQL | Compose `local-db` profile, postgres:17 | Alternative to external DATABASE_URL; application records persist in the explicitly configured database. |
+| Optional local PostgreSQL | `LOCAL_DB_ENABLED=true`, postgres:17 | Application records persist in the database selected by `DATABASE_URL`. |
 
 | Durable queue / work | Producer → consumer | Publication / recovery behavior |
 | :--- | :--- | :--- |

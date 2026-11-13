@@ -337,6 +337,7 @@ Fill the required values before starting; keep `.env` private and out of Git.
 | Configuration | Purpose |
 | --- | --- |
 | `DATABASE_URL` | Complete PostgreSQL connection URL with provider-required SSL options; hosted or explicitly configured local database |
+| `LOCAL_DB_ENABLED` | Set `true` to start bundled PostgreSQL 17. Defaults to `false`. |
 | `CLOUDINARY_URL` | Server-only credentials for private original files; required by the API and file-consuming workers |
 | `AI_MODEL`, `AI_BASE_URL`, `AI_API_KEY` | Compatible chat/tool/structured-output provider; `AI_PROVIDER=openai_compatible` |
 | `QDRANT_URL`, `QDRANT_API_KEY`, `QDRANT_COLLECTION` | Retrieval index configuration; configure the key when required by the deployment |
@@ -350,18 +351,17 @@ disk space for dependencies and model assets. See [setup](docs/getting-started/S
 full setting reference and native-development prerequisites.
 
 ```sh
-docker compose up --build -d --wait --wait-timeout 180
+docker compose up --build -d --remove-orphans --wait --wait-timeout 180
 ```
 
 Default services are `backend`, `frontend`, `rag-worker`, `assessment-worker`,
-`events-worker`, `summarizer` and `files-worker`. Local PostgreSQL is optional:
-
-```sh
-docker compose --profile local-db up -d postgres
-```
-
-For that profile, set `DATABASE_URL=postgresql://mentra:mentra_local@postgres:5432/mentra`
-for containers; native clients use the configured localhost port instead. The API
+`events-worker`, `summarizer` and `files-worker`. With `LOCAL_DB_ENABLED=true`, the
+same command also starts `postgres`. To use it, set
+`DATABASE_URL=postgresql://mentra:mentra_local@postgres:5432/mentra` with credentials
+matching `POSTGRES_USER`, `POSTGRES_PASSWORD` and `POSTGRES_DB`. A hosted URL still
+connects to the hosted database when the toggle is on. Native clients use
+`127.0.0.1` and `POSTGRES_PORT`. When switching the toggle off, `--remove-orphans`
+removes the old Postgres container and preserves its named data volume. The API
 applies Alembic migrations at container startup before launching the API; failure
 blocks API startup, and an advisory lock serializes concurrent migration runners.
 Image builds need no live database. There is no migration deployment GitHub Action;
@@ -430,7 +430,7 @@ their own checks; readiness validates configuration without generating a respons
 | `summarizer` | Durable chat and memory summary queues with bounded concurrency, retries and independent limits |
 | `files-worker` | Private-original expiry, deletion retries and orphan reconciliation |
 | `frontend` | Built React assets served by unprivileged Nginx on container port 8080, host port 5173 |
-| `postgres` | Optional `local-db` profile; hosted PostgreSQL is otherwise external |
+| `postgres` | Bundled PostgreSQL 17, started with `LOCAL_DB_ENABLED=true` |
 
 PostgreSQL is authoritative for domain state, file registry/bindings and queues.
 Cloudinary stores original bytes; there is no production fallback byte store in
@@ -468,7 +468,7 @@ route remains a compatibility endpoint; the workspace uses durable conversations
 
 ```sh
 docker compose build backend frontend
-docker compose up -d --force-recreate --wait --wait-timeout 180
+docker compose up -d --force-recreate --remove-orphans --wait --wait-timeout 180
 docker compose ps
 ```
 

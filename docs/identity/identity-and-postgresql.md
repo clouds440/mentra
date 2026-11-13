@@ -10,10 +10,10 @@ Copy `.env.example` to `.env` and set `DATABASE_URL` to your complete Supabase (
 hosted PostgreSQL) connection URL. The backend runs migrations before serving requests.
 Default Compose startup does not launch or wait for a local database.
 
-For optional local development, run `docker compose --profile local-db up -d --wait postgres`
-first. PostgreSQL 17 persists in the `mentra_postgres` named volume. Set `DATABASE_URL` to
-`postgresql://mentra:mentra_local@postgres:5432/mentra` for Docker services, then start the
-remaining services. Local credentials are never merged into a hosted connection URL.
+Set `LOCAL_DB_ENABLED=true` to start PostgreSQL 17 with the stack. It persists in the
+`mentra_postgres` named volume. To connect to it, set `DATABASE_URL` to
+`postgresql://mentra:mentra_local@postgres:5432/mentra` with matching `POSTGRES_*`
+values. A hosted URL still selects the hosted database with the toggle on.
 
 ## Applying schema updates
 
@@ -120,7 +120,7 @@ Each test migrates a unique temporary schema and drops that schema on completion
 test database where its role can create schemas. With local Compose PostgreSQL:
 
 ```powershell
-docker compose up -d postgres
+docker compose up -d --wait postgres # Requires LOCAL_DB_ENABLED=true in .env
 docker compose exec postgres createdb -U mentra mentra_test
 $env:PYTHONPATH = 'backend'
 $env:TEST_DATABASE_URL = 'postgresql://mentra:mentra_local@127.0.0.1:5432/mentra_test'

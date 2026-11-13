@@ -3,7 +3,7 @@
 ## 1. Prerequisites
 
 - Git
-- Docker Desktop (Windows/macOS) or Docker Engine with the Docker Compose plugin (Linux)
+- Docker Desktop (Windows/macOS) or Docker Engine with Docker Compose 2.20.3+ (Linux)
 - Docker must be running before starting the project
 
 ## 2. Clone the repository
@@ -34,7 +34,8 @@ The supported settings in `.env.example` are:
 | `BACKEND_PORT` | `8000` | Backend listener and published host port |
 | `FRONTEND_ORIGIN` | `http://localhost:5173` | Primary allowed browser origin |
 | `CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Comma-separated allowed origins |
-| `DATABASE_URL` | *(required)* | Complete hosted PostgreSQL URL, including SSL options; optional local-db profile described below |
+| `DATABASE_URL` | *(required)* | Complete PostgreSQL URL, including any provider-required SSL options |
+| `LOCAL_DB_ENABLED` | `false` | Set `true` to start bundled PostgreSQL 17 |
 | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `POSTGRES_PORT` | See `.env.example` | Local Compose PostgreSQL settings |
 | `AUTH_SESSION_SECONDS` | `3600` | Native bearer session lifetime |
 | `AUTH_PERSISTENT_SESSION_SECONDS` | `2592000` | Absolute lifetime for new browser sessions (30 days) |
@@ -84,10 +85,10 @@ The reranker runs locally on CPU with a reusable process, batches of eight, and 
 From the repository root:
 
 ```sh
-docker compose up --build -d --wait --wait-timeout 180
+docker compose up --build -d --remove-orphans --wait --wait-timeout 180
 ```
 
-Compose starts `backend`, `frontend`, `rag-worker`, `assessment-worker`, `events-worker`, `summarizer` and `files-worker`. Workers use the backend image; private original bytes live in Cloudinary, with ownership and lifecycle metadata in PostgreSQL. Startup applies migrations and checks the schema revision against the configured PostgreSQL database. Local PostgreSQL is opt-in: run `docker compose --profile local-db up -d postgres` and explicitly set `DATABASE_URL=postgresql://mentra:mentra_local@postgres:5432/mentra` for containers. The frontend waits for backend liveness.
+Compose starts `backend`, `frontend`, `rag-worker`, `assessment-worker`, `events-worker`, `summarizer` and `files-worker`. Workers use the backend image. Private original bytes live in Cloudinary, with ownership and lifecycle metadata in PostgreSQL. Startup applies migrations and checks the schema revision against the database selected by `DATABASE_URL`. Set `LOCAL_DB_ENABLED=true` to also start `postgres`. To connect to it, use `DATABASE_URL=postgresql://mentra:mentra_local@postgres:5432/mentra` with matching `POSTGRES_*` values. The frontend waits for backend liveness.
 
 ## 5. Verify the app
 
@@ -120,11 +121,11 @@ Pull the latest project changes and rebuild/restart:
 ```sh
 git pull --ff-only
 docker compose build backend frontend
-docker compose up -d --force-recreate --wait --wait-timeout 180
+docker compose up -d --force-recreate --remove-orphans --wait --wait-timeout 180
 docker compose ps
 ```
 
-The optional local-db profile uses the `mentra_postgres` named volume; hosted PostgreSQL remains outside Compose. `docker compose down` preserves it; `docker compose down -v` deletes it.
+The bundled PostgreSQL service uses the `mentra_postgres` named volume. When switching `LOCAL_DB_ENABLED` to `false`, `docker compose up -d --remove-orphans` removes the container and preserves its data. With the service enabled, `docker compose down -v` also deletes its volume.
 
 An image rebuild alone does not update an existing container. The `up` command recreates
 containers when their image/configuration changes and applies Alembic migrations before

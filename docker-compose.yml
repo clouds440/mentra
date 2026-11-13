@@ -1,3 +1,6 @@
+include:
+  - ./deploy/postgres.${LOCAL_DB_ENABLED:-false}.yml
+
 x-database-budget: &database-budget
   DATABASE_POOL_SIZE: ${DATABASE_POOL_SIZE:-5}
   DATABASE_POOL_OVERFLOW: ${DATABASE_POOL_OVERFLOW:-0}
@@ -109,24 +112,6 @@ x-model-settings: &model-settings
   SUMMARIZER_CONCURRENCY: ${SUMMARIZER_CONCURRENCY:-2}
 
 services:
-  postgres:
-    image: postgres:17
-    profiles: ["local-db"]
-    restart: unless-stopped
-    environment:
-      POSTGRES_USER: ${POSTGRES_USER:-mentra}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-mentra_local}
-      POSTGRES_DB: ${POSTGRES_DB:-mentra}
-    ports:
-      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
-    volumes:
-      - mentra_postgres:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-
   backend:
     <<: *backend-security
     image: ${BACKEND_IMAGE:-mentra-backend}
@@ -376,6 +361,3 @@ services:
     depends_on:
       backend:
         condition: service_healthy
-
-volumes:
-  mentra_postgres:

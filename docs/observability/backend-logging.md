@@ -16,7 +16,7 @@ Local runs use `LOG_DIRECTORY=logs/backend` relative to the working directory; s
 
 ### Why multiple Docker containers?
 
-Compose groups this repository under the project `mentra` by default. Its default services are the frontend, backend API, and three backend workers: `rag-worker` handles document ingestion, `events-worker` handles event/reminder processing, and `assessment-worker` handles assessment grading and chat evidence. The API and workers connect to Supabase through `DATABASE_URL`. Local PostgreSQL is optional under the `local-db` profile and does not start by default. Separate workers can restart independently and keep long jobs from competing with HTTP request serving. Compose shows a flat list inside the project, rather than a nested backend subgroup.
+Compose groups this repository under the project `mentra` by default. Its default services are the frontend, backend API, and three backend workers: `rag-worker` handles document ingestion, `events-worker` handles event/reminder processing, and `assessment-worker` handles assessment grading and chat evidence. The API and workers connect through `DATABASE_URL`. Set `LOCAL_DB_ENABLED=true` to start bundled PostgreSQL. Separate workers can restart independently and keep long jobs from competing with HTTP request serving. Compose shows a flat list inside the project, rather than a nested backend subgroup.
 
 Running only a frontend and backend container would require a process supervisor in the backend to manage the API and workers, and an external PostgreSQL instance. That is a deployment architecture change; the daily logger works with the existing services.
 

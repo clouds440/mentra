@@ -79,14 +79,25 @@ def validate(values, *, allow_network_bind=False):
                 raise ValueError()
         except ValueError:
             errors.append('FORWARDED_ALLOW_IPS: supply only actual proxy source IPs/CIDRs; never * or all addresses')
+    local_db_enabled = values.get('LOCAL_DB_ENABLED') or 'false'
+    if local_db_enabled not in {'true', 'false'}:
+        errors.append('LOCAL_DB_ENABLED: use true or false')
     database = require('DATABASE_URL')
     try:
         parsed = urlsplit(database)
         parsed.port
         if parsed.scheme not in {'postgresql', 'postgresql+psycopg', 'postgres'} or not all((parsed.hostname, parsed.username, parsed.password, parsed.path.strip('/'))):
             raise ValueError()
-        modes = parse_qs(parsed.query).get('sslmode', [])
-        if len(modes) != 1 or modes[0] not in {'require', 'verify-ca', 'verify-full'}:
+        query = parse_qs(parsed.query, keep_blank_values=True)
+        modes = query.get('sslmode', [])
+        bundled_database = (
+            local_db_enabled == 'true' and parsed.hostname == 'postgres'
+            and parsed.port in (None, 5432) and not {'host', 'hostaddr', 'port', 'service'}.intersection(query)
+        )
+        allowed_modes = {'require', 'verify-ca', 'verify-full'}
+        if bundled_database:
+            allowed_modes.update({'disable', 'allow', 'prefer'})
+        if (modes or not bundled_database) and (len(modes) != 1 or modes[0] not in allowed_modes):
             errors.append('DATABASE_URL: explicitly require provider-compatible TLS (sslmode=require or verify-full)')
     except ValueError:
         errors.append('DATABASE_URL: invalid complete PostgreSQL URL')

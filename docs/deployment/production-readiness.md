@@ -19,6 +19,7 @@ actually checked locally and against configured providers.
 | Cookie policy | Secure is automatic outside development/test; set `AUTH_COOKIE_SECURE=true` explicitly. Use `lax` for same-site deployment; `none` requires HTTPS and remains subject to browser third-party-cookie restrictions |
 | Sessions | New bearer sessions default to one hour; new browser sessions default to an absolute 30-day lifetime. Existing session records are preserved |
 | `DATABASE_URL` | Complete PostgreSQL URL and provider-required TLS settings; use a migration-capable role for deployment and least privilege compatible with application operations |
+| `LOCAL_DB_ENABLED` | Defaults to `false`. Set `true` to also start bundled PostgreSQL 17 and set a strong `POSTGRES_PASSWORD`. |
 | `CLOUDINARY_URL` | Server-only authenticated storage credentials, shared by the API, RAG, assessment and file-cleanup workers; never put them in `VITE_*` |
 | Qdrant | `QDRANT_URL`, `QDRANT_API_KEY`, `QDRANT_COLLECTION`, matching distance/model/revision; provision before the launch gate |
 | AI | Compatible `AI_BASE_URL`, `AI_MODEL`, `AI_API_KEY`; sufficient quota and a small live synthetic check |
@@ -61,8 +62,9 @@ can use explicit listener IPs with the preflight's `--allow-network-bind` flag;
 this flag does not configure a firewall.
 
 The preflight is offline: it validates syntax, required values, TLS settings,
-release tags, proxy trust and listeners. Database TLS must have exactly one secure
-`sslmode`; conflicting duplicate modes are rejected. It cannot establish DNS ownership,
+release tags, proxy trust and listeners. External database URLs require exactly one secure
+`sslmode`. The enabled bundled database can use `postgres:5432` without TLS on the
+Compose network. The preflight cannot establish DNS ownership,
 certificate validity, quotas, credentials, registrable-domain cookie policy or
 remote reachability. The release guard rejects a localhost/non-HTTPS API URL.
 The public `VITE_API_URL` is embedded at build time; API/workers consume runtime
@@ -161,6 +163,8 @@ dc() { docker compose --env-file .env.production -f docker-compose.yml -f docker
 
 Use `dc` instead of `docker compose` in the following sequence for production.
 The bare commands remain usable for local development.
+If `DATABASE_URL` points to the bundled Postgres service, run
+`dc up -d --wait postgres` first to start it for the one-off migration commands.
 
 ```sh
 docker compose config --quiet
@@ -170,7 +174,7 @@ docker compose run --rm --no-deps backend python -m app.db.migrate
 docker compose run --rm --no-deps backend python -m alembic current
 docker compose run --rm --no-deps backend python -m alembic check
 docker compose run --rm --no-deps backend python -m scripts.rag_admin initialize
-docker compose up -d --force-recreate --wait --wait-timeout 180
+docker compose up -d --force-recreate --remove-orphans --wait --wait-timeout 180
 docker compose ps
 ```
 
@@ -184,9 +188,10 @@ not create it. Do not use `reset-embeddings --apply` for ordinary deployment.
 
 Compose starts `backend`, `frontend`, `rag-worker`, `assessment-worker`,
 `events-worker`, `summarizer` and `files-worker`. `--wait` checks container liveness,
-not whole-product readiness or worker job throughput. The optional local PostgreSQL
-profile is for an explicitly configured local database; hosted PostgreSQL remains
-external. Never use `docker compose down -v` as an update step.
+not whole-product readiness or worker job throughput. `LOCAL_DB_ENABLED=true`
+also starts PostgreSQL. `DATABASE_URL` selects the database in both modes.
+`--remove-orphans` removes the old Postgres container if the toggle is switched off
+and preserves its data volume. Never use `docker compose down -v` as an update step.
 
 ## Launch gate
 

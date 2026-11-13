@@ -5,6 +5,7 @@ from time import monotonic, sleep
 
 from alembic.config import Config
 from alembic import command
+from sqlalchemy.exc import OperationalError
 
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
 
@@ -17,7 +18,19 @@ def migration_config(connection=None) -> Config:
     return config
 
 
+def _connect(engine, *, wait_seconds: float):
+    deadline = monotonic() + wait_seconds
+    while True:
+        try:
+            return engine.connect()
+        except OperationalError:
+            if monotonic() >= deadline:
+                raise
+            sleep(1)
+
+
 def _migrate(engine=None, *, revision='head', direction='upgrade', lock_timeout: float = 300) -> None:
+    wait_seconds = 0
     if engine is None:
         from app.db.database import build_engine
         from app.core.config import settings
@@ -25,7 +38,10 @@ def _migrate(engine=None, *, revision='head', direction='upgrade', lock_timeout:
         # DDL/replays have their own lock deadline, not the interactive SQL budget.
         engine = build_engine(settings.database_url, poolclass=NullPool,
             connect_args={'connect_timeout': settings.database_connect_timeout})
-    with engine.connect() as connection:
+        if engine.url.host == 'postgres':
+            # Compose can start the API before the bundled PostgreSQL accepts TCP connections.
+            wait_seconds = 60
+    with _connect(engine, wait_seconds=wait_seconds) as connection:
         from sqlalchemy import text
         # A blocking SELECT holds a transaction snapshot while waiting. Another
         # migration's CREATE INDEX CONCURRENTLY can wait for that snapshot and
