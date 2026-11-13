@@ -170,7 +170,7 @@ export const SourceSelector = forwardRef<SourcePickerHandle, {
           <Button size="sm" variant="ghost" aria-pressed={kind === 'material'} onClick={() => setKind('material')}>Materials</Button>
           <Button size="sm" variant="ghost" aria-pressed={kind === 'course'} onClick={() => setKind('course')}>Courses</Button>
         </div>}
-        {picker === 'browse' && <Input type="search" aria-label={coursesOnly ? 'Search courses' : 'Search study material'} placeholder={coursesOnly ? 'Search course titles…' : 'Search titles or filenames…'} maxLength={200}
+        {picker === 'browse' && <Input type="search" data-popover-initial-focus aria-label={coursesOnly ? 'Search courses' : 'Search study material'} placeholder={coursesOnly ? 'Search course titles…' : 'Search titles or filenames…'} maxLength={200}
           value={query} onChange={event => onQueryChange(event.target.value)} onKeyDown={handleKeyDown}
           aria-controls="study-material-results" aria-activedescendant={activeId} />}
         <div ref={results} id="study-material-results" role="listbox" aria-label="Study material" className="max-h-40 overflow-y-auto">

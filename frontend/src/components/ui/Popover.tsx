@@ -39,7 +39,11 @@ export function Popover({ anchor, open, onClose, children, className, id, role, 
     position();
     let frame: number | undefined;
     const schedulePosition = () => { if (frame === undefined) frame = requestAnimationFrame(() => { frame = undefined; position(); }); };
-    const focusFrame = focusOnOpen ? requestAnimationFrame(() => (panel.current?.querySelector<HTMLElement>('[role=tab][aria-selected=true]') ?? panel.current?.querySelector<HTMLElement>('a[href], button:not(:disabled), input:not(:disabled)'))?.focus({ preventScroll: true })) : undefined;
+    const focusFrame = focusOnOpen ? requestAnimationFrame(() => (
+      panel.current?.querySelector<HTMLElement>('[data-popover-initial-focus]')
+      ?? panel.current?.querySelector<HTMLElement>('[role=tab][aria-selected=true]')
+      ?? panel.current?.querySelector<HTMLElement>('a[href], button:not(:disabled), input:not(:disabled)')
+    )?.focus({ preventScroll: true })) : undefined;
     const observer = new ResizeObserver(schedulePosition);
     observer.observe(anchor.current); if (panel.current) observer.observe(panel.current);
     const outside = (event: PointerEvent) => { if (!anchor.current?.contains(event.target as Node) && !panel.current?.contains(event.target as Node)) close.current(); };

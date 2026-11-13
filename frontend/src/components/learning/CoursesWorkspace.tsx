@@ -325,7 +325,7 @@ function ReplacementSetup({ options, onCreated, onClose }: {
   options: CourseReplacementOptions; onCreated: (draft: CourseDraft) => void; onClose: () => void;
 }) {
   const { materials, ...brief } = options;
-  return <CourseSetupForm initialBrief={brief} initialMaterials={materials} onCreated={onCreated} onCancel={onClose} />;
+  return <CourseSetupForm initialBrief={brief} onCreated={onCreated} onCancel={onClose} />;
 }
 
 function LessonRevisionDialog({ lesson, module, course, onClose, onApplied }: {

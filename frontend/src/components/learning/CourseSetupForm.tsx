@@ -1,14 +1,19 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
+import { AtSign } from 'lucide-react';
 import { Button, Input, Select, Textarea, buttonStyles } from '../ui';
 import { generateCourse, type CourseBrief, type CourseDraft } from '../../services/courses';
-import { listMaterials } from '../../services/rag';
-import type { MaterialList } from '../../types/rag';
+import { SourceSelector } from '../chat/SourceSelector';
+import { useSourceMention } from '../chat/useSourceMention';
 
 const defaults: CourseBrief = {
   goal: '', session_count: 6, minutes_per_session: 25, policy: 'linear',
   passing_percent: null, document_ids: [],
 };
+const lessonOptions = [1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24];
+const durationOptions = [5, 10, 15, 20, 25, 30, 45, 60, 90, 120];
+const includeCurrent = (values: number[], current: number) =>
+  values.includes(current) ? values : [...values, current].sort((a, b) => a - b);
 
 export function DuplicateCourseNotice({ duplicate, inCourseMode = false }: {
   duplicate: NonNullable<CourseDraft['duplicate_course']>; inCourseMode?: boolean;
@@ -20,26 +25,39 @@ export function DuplicateCourseNotice({ duplicate, inCourseMode = false }: {
   </div>;
 }
 
-export function CourseSetupForm({ onCreated, onCancel, inCourseMode = false, initialBrief, initialMaterials = [] }: {
+export function CourseSetupForm({ onCreated, onCancel, inCourseMode = false, initialBrief }: {
   onCreated: (draft: CourseDraft) => void; onCancel: () => void; inCourseMode?: boolean;
-  initialBrief?: CourseBrief; initialMaterials?: { id: string; title: string }[];
+  initialBrief?: CourseBrief;
 }) {
   const [brief, setBrief] = useState<CourseBrief>(initialBrief ?? defaults);
   const request = useRef<{ value: string; id: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [duplicate, setDuplicate] = useState<CourseDraft['duplicate_course']>();
+  const goalRef = useRef<HTMLTextAreaElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const materialsRef = useRef<HTMLButtonElement>(null);
+  function changeGoal(goal: string) {
+    setDuplicate(undefined);
+    setBrief(previous => ({ ...previous, goal }));
+  }
+  const mention = useSourceMention(brief.goal, changeGoal, goalRef, materialsRef);
   const explain = (reason: unknown) => reason instanceof Error ? reason.message : 'Unable to start the outline.';
 
   async function start(event: FormEvent) {
     event.preventDefault();
     if (busy) return;
-    const input = JSON.stringify(brief);
+    const issue = mention.pickerRef.current?.selectionIssue();
+    if (issue) { setError(issue); return; }
+    const goal = brief.goal.trim();
+    if (goal.length < 5) { setError('Describe what you want to learn in at least 5 characters.'); return; }
+    const submission = { ...brief, goal };
+    const input = JSON.stringify(submission);
     if (request.current?.value !== input) request.current = { value: input, id: crypto.randomUUID() };
     setBusy(true); setError('');
     setDuplicate(undefined);
     try {
-      const job = await generateCourse(request.current.id, brief);
+      const job = await generateCourse(request.current.id, submission);
       request.current = null;
       if (job.duplicate_course) { setDuplicate(job.duplicate_course); return; }
       onCreated(job);
@@ -51,71 +69,53 @@ export function CourseSetupForm({ onCreated, onCancel, inCourseMode = false, ini
   return <div className="space-y-3">
     {duplicate && <DuplicateCourseNotice duplicate={duplicate} inCourseMode={inCourseMode} />}
     {error && <p role="alert" className="text-sm text-danger">{error}</p>}
-    <form className="workspace-panel space-y-4" onSubmit={start}>
-      <label className="block space-y-2"><span className="text-sm font-medium">What do you want to learn?</span><Textarea value={brief.goal} required minLength={5} maxLength={1000} onChange={event => { setDuplicate(undefined); setBrief({ ...brief, goal: event.target.value }); }} /></label>
-      <div className="grid gap-3 sm:grid-cols-3">
-        <label className="space-y-2"><span className="text-sm">Lessons</span><Input type="number" min={1} max={24} required readOnly={!!brief.replacement?.session_id} value={brief.session_count || ''} onChange={event => setBrief({ ...brief, session_count: Number(event.target.value) })} /></label>
-        <label className="space-y-2"><span className="text-sm">Minutes per lesson</span><Input type="number" min={5} max={120} required value={brief.minutes_per_session || ''} onChange={event => setBrief({ ...brief, minutes_per_session: Number(event.target.value) })} /></label>
-        <label className="space-y-2"><span className="text-sm">Progression</span><Select value={brief.policy} disabled={!!(brief.replacement?.module_id || brief.replacement?.session_id)} onChange={event => {
+    <form ref={formRef} aria-label="Course setup" className={inCourseMode
+      ? 'chat-prose space-y-3 rounded-panel border border-border-strong bg-card p-3 sm:p-4'
+      : 'workspace-panel space-y-4'} onSubmit={start}>
+      <label className="block space-y-2"><span className="text-sm font-medium">What do you want to learn?</span>
+        <Textarea ref={goalRef} dir="auto" value={brief.goal} required maxLength={1000} disabled={busy}
+          placeholder="Describe your goal. Type @ to reference Library materials."
+          aria-haspopup="listbox" aria-controls={mention.picker ? 'study-material-results' : undefined}
+          aria-autocomplete="list" aria-activedescendant={mention.picker ? mention.activeOptionId : undefined}
+          className={inCourseMode ? 'min-h-14 resize-none border-0 bg-transparent px-0 focus-visible:border-0 focus-visible:ring-0' : undefined}
+          onChange={event => {
+            changeGoal(event.currentTarget.value);
+            mention.updateMention(event.currentTarget.value, event.currentTarget.selectionStart);
+          }}
+          onSelect={event => { if (mention.picker !== 'browse') mention.updateMention(event.currentTarget.value, event.currentTarget.selectionStart); }}
+          onKeyDown={event => mention.pickerRef.current?.handleKeyDown(event)} />
+      </label>
+      <SourceSelector ref={mention.pickerRef} anchor={formRef} disabled={busy}
+        selection={{ mode: brief.document_ids.length ? 'SOURCE_SPECIFIC' : 'STANDARD', document_ids: brief.document_ids }}
+        onChange={selection => {
+          setDuplicate(undefined);
+          setBrief(previous => ({ ...previous, document_ids: selection.document_ids ?? [] }));
+        }}
+        picker={mention.picker} query={mention.query} onQueryChange={mention.setQuery}
+        onActiveOptionChange={mention.setActiveOptionId} onClose={mention.closePicker} onPick={mention.pickSource} />
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+        <label className="space-y-2"><span className="text-sm">Lessons</span><Select disabled={busy || !!brief.replacement?.session_id} value={brief.session_count} onChange={event => setBrief({ ...brief, session_count: Number(event.target.value) })}>
+          {includeCurrent(lessonOptions, brief.session_count).map(value => <option key={value} value={value}>{value}</option>)}
+        </Select></label>
+        <label className="space-y-2"><span className="text-sm">Minutes per lesson</span><Select disabled={busy} value={brief.minutes_per_session} onChange={event => setBrief({ ...brief, minutes_per_session: Number(event.target.value) })}>
+          {includeCurrent(durationOptions, brief.minutes_per_session).map(value => <option key={value} value={value}>{value} min</option>)}
+        </Select></label>
+        <label className="col-span-2 space-y-2 sm:col-span-1"><span className="text-sm">Progression</span><Select value={brief.policy} disabled={busy || !!(brief.replacement?.module_id || brief.replacement?.session_id)} onChange={event => {
           const policy = event.target.value as CourseBrief['policy'];
           setBrief({ ...brief, policy, passing_percent: policy === 'linear_passing' ? 80 : null });
         }}><option value="linear">In order</option><option value="nonlinear">Flexible</option><option value="linear_passing">With a passing score</option></Select></label>
       </div>
-      {brief.policy === 'linear_passing' && <label className="block max-w-40 space-y-2"><span className="text-sm">Passing score (%)</span><Input type="number" min={1} max={100} required readOnly={!!(brief.replacement?.module_id || brief.replacement?.session_id)} value={brief.passing_percent || ''} onChange={event => setBrief({ ...brief, passing_percent: Number(event.target.value) })} /></label>}
-      {brief.replacement && <ReplacementMaterials initial={initialMaterials} onChange={ids => setBrief(previous => ({
-        ...previous, document_ids: ids,
-      }))} />}
-      <div className="flex gap-2"><Button type="submit" disabled={busy}>{brief.replacement ? 'Generate replacement outline' : 'Generate outline'}</Button><Button variant="ghost" type="button" onClick={onCancel}>Cancel</Button></div>
+      {brief.policy === 'linear_passing' && <label className="block max-w-40 space-y-2"><span className="text-sm">Passing score (%)</span><Input type="number" min={1} max={100} required disabled={busy} readOnly={!!(brief.replacement?.module_id || brief.replacement?.session_id)} value={brief.passing_percent || ''} onChange={event => setBrief({ ...brief, passing_percent: Number(event.target.value) })} /></label>}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap gap-1">
+          <Button variant="ghost" size="sm" type="button" disabled={busy} onClick={onCancel}>Cancel</Button>
+          <Button ref={materialsRef} variant="ghost" size="sm" type="button" disabled={busy}
+            aria-haspopup="dialog" aria-expanded={mention.picker === 'browse'} onClick={mention.openPicker}>
+            <AtSign size={15} aria-hidden="true" /> Add materials
+          </Button>
+        </div>
+        <Button className="ms-auto" type="submit" disabled={busy}>{brief.replacement ? 'Generate replacement outline' : 'Generate outline'}</Button>
+      </div>
     </form>
   </div>;
-}
-
-function ReplacementMaterials({ initial, onChange }: {
-  initial: { id: string; title: string }[]; onChange: (ids: string[]) => void;
-}) {
-  const [selected, setSelected] = useState(initial);
-  const [open, setOpen] = useState(false);
-  const [search, setSearch] = useState('');
-  const [query, setQuery] = useState('');
-  const [offset, setOffset] = useState(0);
-  const [page, setPage] = useState<MaterialList>();
-  const [error, setError] = useState(false);
-  useEffect(() => {
-    if (!open) return;
-    const controller = new AbortController();
-    void listMaterials(offset, false, controller.signal, undefined, query).then(value => {
-      if (!controller.signal.aborted) setPage(value);
-    }).catch(() => { if (!controller.signal.aborted) setError(true); });
-    return () => controller.abort();
-  }, [offset, open, query]);
-  function change(material: { id: string; title: string }) {
-    const next = selected.some(item => item.id === material.id) ? selected.filter(item => item.id !== material.id) : [...selected, material];
-    setSelected(next);
-    onChange(next.map(item => item.id));
-  }
-  return <fieldset className="space-y-2">
-    <legend className="text-sm font-medium">Library materials</legend>
-    {selected.length ? <ul className="flex flex-wrap gap-2">{selected.map(item => <li key={item.id}>
-      <Button type="button" variant="ghost" size="sm" onClick={() => change(item)} aria-label={`Remove ${item.title}`}>{item.title} ×</Button>
-    </li>)}</ul> : <p className="text-sm text-muted">Generate from the course goal.</p>}
-    <Button type="button" size="sm" variant="secondary" aria-expanded={open} onClick={() => { setOpen(value => !value); setError(false); }}>Choose Library materials</Button>
-    {open && <div className="space-y-2">
-      <div className="flex items-center gap-2"><Input value={search} type="search" aria-label="Search Library materials" maxLength={160}
-        onChange={event => setSearch(event.target.value)} />
-        <Button type="button" size="sm" variant="ghost" onClick={() => { setQuery(search.trim()); setOffset(0); setError(false); }}>Search</Button>
-      </div>
-      {error && <p role="alert" className="text-sm text-danger">Unable to load Library materials. Close and reopen the chooser to retry.</p>}
-      {page?.items.filter(item => item.active_generation_id && !item.archived).map(item => {
-        const checked = selected.some(value => value.id === item.id);
-        return <label key={item.id} className="flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={checked} disabled={!checked && selected.length >= 20} onChange={() => change(item)} />
-          <span dir="auto">{item.title}</span>
-        </label>;
-      })}
-      {page && <div className="flex gap-2">
-        {offset > 0 && <Button type="button" size="sm" variant="ghost" onClick={() => setOffset(Math.max(0, offset - page.limit))}>Previous materials</Button>}
-        {offset + page.limit < page.total && <Button type="button" size="sm" variant="ghost" onClick={() => setOffset(offset + page.limit)}>More materials</Button>}
-      </div>}
-    </div>}
-  </fieldset>;
 }

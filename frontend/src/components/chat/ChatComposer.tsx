@@ -1,7 +1,8 @@
+import { useSourceMention } from './useSourceMention';
 import { ArrowUp, Play, Pause, RotateCcw, Paperclip, Mic, Square, LoaderCircle, BookOpenText, Camera, Plus } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { ClipboardEvent, KeyboardEvent, ReactNode } from 'react';
-import { SourceSelector, type CourseReference, type SourcePickerHandle } from './SourceSelector';
+import { SourceSelector, type CourseReference } from './SourceSelector';
 import type { ChatSelection } from '../../types/rag';
 import { Button, IconButton, Textarea } from '../ui';
 import { ActionMenu } from '../ui/ActionMenu';
@@ -76,10 +77,10 @@ export function ChatComposer({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const composerRef = useRef<HTMLFormElement>(null);
   const measureRef = useRef<HTMLTextAreaElement | null>(null);
-  const [picker, setPicker] = useState<'mention' | 'browse' | null>(null);
+  const menuAnchor = useRef<HTMLButtonElement>(null);
+  const { picker, query, setQuery, activeOptionId, setActiveOptionId, pickerRef, updateMention, closePicker, openPicker, pickSource } = useSourceMention(value, onChange, textareaRef, menuAnchor);
   const pickerOpen = !!picker && !isThinking;
   const menuId = useId();
-  const menuAnchor = useRef<HTMLButtonElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
   const previousPickerRequest = useRef(materialPickerRequest);
@@ -89,11 +90,6 @@ export function ChatComposer({
       openPicker();
     }
   }, [materialPickerRequest]);
-  const [query, setQuery] = useState('');
-  const [activeOptionId, setActiveOptionId] = useState<string>();
-  const pickerRef = useRef<SourcePickerHandle>(null);
-  const dismissedMention = useRef<number | null>(null);
-  const mentionRef = useRef<{ start: number; end: number } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const voice = useVoiceInput(text => {
     onChange(value + (value && !/\s$/.test(value) ? ' ' : '') + text);
@@ -161,28 +157,6 @@ export function ChatComposer({
     requestAnimationFrame(() => textareaRef.current?.focus());
   }
 
-  function updateMention(text: string, cursor: number) {
-    const match = /(?:^|\s)@([^@\n]*)$/.exec(text.slice(0, cursor));
-    if (!match) {
-      mentionRef.current = null; dismissedMention.current = null;
-      setPicker(null); setQuery(''); return;
-    }
-    const start = cursor - match[1].length - 1;
-    mentionRef.current = { start, end: cursor };
-    setQuery(match[1]);
-    setPicker(dismissedMention.current !== start ? 'mention' : null);
-  }
-
-  function closePicker(restoreFocus = false) {
-    dismissedMention.current = mentionRef.current?.start ?? null;
-    setPicker(null);
-    if (restoreFocus) (picker === 'browse' ? menuAnchor.current : textareaRef.current)?.focus({ preventScroll: true });
-  }
-  function openPicker() {
-    mentionRef.current = null;
-    setQuery(''); setPicker('browse');
-  }
-
   return (
     <>
     <form
@@ -199,15 +173,7 @@ export function ChatComposer({
         coursesOnly={courseMode}
         courseReferences={courseReferences} onCourseReferencesChange={onCourseReferencesChange}
         anchor={composerRef} picker={picker} query={query} onQueryChange={setQuery} onActiveOptionChange={setActiveOptionId} onClose={closePicker}
-        onPick={() => {
-          const mention = mentionRef.current;
-          if (mention) onChange(value.slice(0, mention.start) + value.slice(mention.end));
-          mentionRef.current = null; dismissedMention.current = null; setPicker(null); setQuery('');
-          requestAnimationFrame(() => {
-            textareaRef.current?.focus();
-            if (mention) textareaRef.current?.setSelectionRange(mention.start, mention.start);
-          });
-        }} />
+        onPick={pickSource} />
       {attachments}
       {(evaluation.evaluating > 0 || evaluation.submitting > 0) && <div role="status" aria-label="Quiz evaluation" aria-live="polite" className="flex items-center gap-2 px-2.5 py-2 text-xs text-muted">
         <LoaderCircle size={15} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />

@@ -10,6 +10,41 @@ const lessons = ['Isolated forms', 'Medial forms'].map((title, index) => ({
   assessment_requirement: 'none', objectives: [{ id: `objective-${index}`, outcome: `Identify ${title.toLowerCase()}` }], sources: [],
 }));
 
+test('creates an outline with material mentions and pacing selected in the composer area', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await workspace(page);
+  await page.route('**/api/v1/courses?*', route => route.fulfill({ json: { items: [], next_cursor: null } }));
+  await page.route('**/api/v1/documents/page?**', route => route.fulfill({ json: {
+    items: [{ id: 'material-1', title: 'Motion and forces', filename: 'Physics.pdf',
+      active_generation_id: 'generation-1', context_ids: ['physics'], archived: false }],
+    offset: 0, total: 1, contexts: [{ context_id: 'physics', status: 'ACTIVE' }],
+  } }));
+  await page.route('**/api/v1/courses/generation', async route => {
+    const { brief } = route.request().postDataJSON();
+    expect(brief).toMatchObject({ goal: 'Learn about forces', document_ids: ['material-1'], session_count: 4, minutes_per_session: 15 });
+    await route.fulfill({ json: { id: 'new-draft', state: 'queued', brief } });
+  });
+  await page.goto('/?mode=course');
+  await page.getByRole('button', { name: 'Create a course' }).click();
+  const form = page.getByRole('form', { name: 'Course setup' });
+  const goal = form.getByRole('textbox', { name: 'What do you want to learn?' });
+  await expect(goal).toHaveAttribute('placeholder', /Type @/);
+  await goal.fill('Learn about forces @Motion');
+  await expect(page.getByRole('option', { name: /Motion and forces/ })).toBeVisible();
+  await goal.press('Enter');
+  await expect(form.getByRole('list', { name: 'Referenced materials' })).toContainText('Motion and forces');
+  await form.getByRole('combobox', { name: 'Lessons', exact: true }).click();
+  await page.getByRole('option', { name: '4', exact: true }).click();
+  await form.getByRole('combobox', { name: 'Minutes per lesson', exact: true }).click();
+  await page.getByRole('option', { name: '15 min', exact: true }).click();
+  const generate = form.getByRole('button', { name: 'Generate outline' });
+  const formBox = (await form.boundingBox())!;
+  expect(formBox.y + formBox.height).toBeGreaterThan(780);
+  expect((await generate.boundingBox())!.x).toBeGreaterThan((await form.getByRole('button', { name: 'Cancel' }).boundingBox())!.x);
+  await generate.click();
+  await expect(page).toHaveURL(/courseDraft=new-draft/);
+});
+
 test('reviews and publishes a replacement on the existing course', async ({ page }) => {
   await workspace(page);
   const target = { course_id: course.id, expected_revision: 1 };

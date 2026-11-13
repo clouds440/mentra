@@ -17,7 +17,8 @@ test('publishes, studies, and repeats a course through the real API and database
   await page.goto('/?mode=course');
   await page.getByRole('button', { name: 'Create a course' }).click();
   await page.getByRole('textbox', { name: 'What do you want to learn?' }).fill(title);
-  await page.getByRole('spinbutton', { name: 'Lessons', exact: true }).fill('1');
+  await page.getByRole('combobox', { name: 'Lessons', exact: true }).click();
+  await page.getByRole('option', { name: '1', exact: true }).click();
   await page.getByRole('button', { name: 'Generate outline' }).click();
   await expect(page.getByRole('button', { name: 'Publish course' })).toBeVisible({ timeout: 12_000 });
   await page.getByRole('button', { name: 'Publish course' }).click();
