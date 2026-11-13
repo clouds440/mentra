@@ -34,6 +34,27 @@ test('desktop chat actions support keyboard menus and inline rename', async ({pa
   await expect(page.getByRole('textbox',{name:'Conversation title'})).toBeFocused();
 });
 
+test('open chat menu keeps its row and trigger highlighted', async ({ page }) => {
+  await workspace(page);
+  await page.goto('/');
+  const history = page.getByRole('region', { name: 'Conversation history' });
+  const link = history.getByRole('link').first();
+  const trigger = history.getByRole('button', { name: /Actions for/ });
+  await link.hover();
+  await trigger.hover();
+  const hoverBackground = await trigger.evaluate(node => getComputedStyle(node).backgroundColor);
+  await trigger.click();
+  const action = page.getByRole('menuitem', { name: 'Select', exact: true });
+  await action.hover();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  await expect(trigger).toHaveCSS('background-color', hoverBackground);
+  await expect(link).not.toHaveCSS('box-shadow', 'none');
+
+  await page.keyboard.press('Escape');
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  await expect(link).toHaveCSS('box-shadow', 'none');
+});
+
 test('touch long press opens menu, suppresses navigation and cancels on movement', async ({browser}) => {
   const context=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,isMobile:true});
   const page=await context.newPage();
