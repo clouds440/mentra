@@ -61,6 +61,8 @@ export function errorMessage(status: number, code: string): string {
   if (code === 'COURSE_SOURCE_UNAVAILABLE') return 'A selected Library material is unavailable or still processing.';
   if (code === 'COURSE_SOURCE_CHANGED') return 'A selected Library material changed. Start a new outline to use its current version.';
   if (code === 'COURSE_INVALID_OUTLINE') return 'The outline did not match the requested settings or Library material.';
+  if (code === 'COURSE_OUTLINE_REVIEW_FAILED') return 'The outline did not pass its quality check. Retry or narrow the course brief.';
+  if (code === 'COURSE_OUTLINE_REVIEW_REQUIRED') return 'Generate a fresh draft to run the current outline quality check.';
   if (code === 'COURSE_TIMEOUT') return 'Outline generation timed out. Retry to continue.';
   if (code === 'COURSE_RETRY_LIMIT') return 'This outline reached its retry limit. Start a new draft.';
   if (code === 'COURSE_GENERATION_FAILED') return 'Mentra could not finish this outline. Retry to continue.';

@@ -9,7 +9,7 @@ from sqlalchemy import insert, select, update
 from app.chat.repositories.tables import conversations
 from app.core.exceptions import AppError
 from app.courses.curriculum import Curriculum
-from app.courses.repositories.tables import courses, dependencies, modules, objectives, revisions, sessions
+from app.courses.repositories.tables import courses, dependencies, modules, objectives, revisions, sessions, sources
 from app.db.owner_transactions import OwnerTransactions
 from app.rag.schemas import ChatSelection
 
@@ -57,6 +57,16 @@ def snapshot_rows(curriculum: Curriculum):
     )
 
 
+def source_rows(curriculum, lesson_rows, provenance):
+    session_ids = dict(zip((s.key for m in curriculum.modules for s in m.sessions),
+                           (row['id'] for row in lesson_rows), strict=True))
+    return [
+        dict(session_id=session_ids[item['session_key']], chunk_id=item['chunk_id'], document_id=item['document_id'],
+             version_id=item['version_id'], generation_id=item['generation_id'], title=item['title'])
+        for item in provenance
+    ]
+
+
 class CourseCurriculumRepository:
     def __init__(self, session_factory):
         self.transactions = OwnerTransactions(session_factory)
@@ -70,7 +80,6 @@ class CourseCurriculumRepository:
         owner, connection = tx.owner, tx._session
         publication_id = str(operation_id)
         digest = curriculum.canonical_digest()
-        graph = snapshot_rows(curriculum)
         course_id = str(uuid4())
         conversation_id = str(uuid4())
         scope = dict(learner_id=owner, course_id=course_id, revision=1)
@@ -93,26 +102,53 @@ class CourseCurriculumRepository:
                 created_at=stamp, updated_at=stamp,
             ))
         connection.execute(insert(courses).values(id=course_id, learner_id=owner, conversation_id=conversation_id))
+        self.write_snapshot(connection, scope, publication_id, curriculum, provenance=provenance)
+        return PublishedCurriculum(course_id, 1, digest, conversation_id)
+
+    @staticmethod
+    def replacement_base(connection, owner, course_id, expected_revision):
+        current = connection.execute(select(
+            courses.c.current_revision, courses.c.archived_at, revisions.c.title, revisions.c.goal,
+            revisions.c.policy, revisions.c.passing_percent, revisions.c.allow_waivers,
+        ).join(revisions, (revisions.c.learner_id == courses.c.learner_id) &
+               (revisions.c.course_id == courses.c.id) & (revisions.c.revision == courses.c.current_revision))
+          .where(courses.c.learner_id == owner, courses.c.id == course_id)).first()
+        if current is None:
+            raise AppError('COURSE_NOT_FOUND', 'Course not found.', 404)
+        if current.archived_at or current.current_revision != expected_revision:
+            raise AppError('COURSE_REVISION_CONFLICT', 'The course changed. Start a new replacement draft from its current outline.', 409)
+        return current
+
+    def replace_in_transaction(self, tx, operation_id, target, curriculum, *, provenance=()):
+        connection = tx._session
+        course_id = str(target.course_id)
+        base = self.replacement_base(connection, tx.owner, course_id, target.expected_revision)
+        # Preserve the catalog identity and display title. Attempts retain their own pinned graph.
+        curriculum = curriculum.model_copy(update={'title': base.title})
+        revision = target.expected_revision + 1
+        scope = dict(learner_id=tx.owner, course_id=course_id, revision=revision)
+        graph = None
+        if target.module_id or target.session_id:
+            from app.courses.repositories.replacement import merge_replacement
+            curriculum, graph = merge_replacement(connection, scope | {'revision': target.expected_revision}, base,
+                                                  target, curriculum, provenance)
+        self.write_snapshot(connection, scope, str(operation_id), curriculum, provenance=provenance,
+                            allow_waivers=base.allow_waivers, graph=graph)
+        return revision
+
+    @staticmethod
+    def write_snapshot(connection, scope, publication_id, curriculum, *, provenance, allow_waivers=False, graph=None):
+        if graph is None:
+            graph = snapshot_rows(curriculum)
+            graph = (*graph, (sources, source_rows(curriculum, graph[1][1], provenance)))
         connection.execute(insert(revisions).values(
-                **scope, publication_id=publication_id, digest=digest, format_version=curriculum.format_version,
-                title=curriculum.title, goal=curriculum.goal, policy=curriculum.policy,
-                passing_percent=curriculum.passing_percent,
-            ))
+            **scope, publication_id=publication_id, digest=curriculum.canonical_digest(),
+            format_version=curriculum.format_version, title=curriculum.title, goal=curriculum.goal,
+            policy=curriculum.policy, passing_percent=curriculum.passing_percent, allow_waivers=allow_waivers,
+        ))
         for table, rows in graph:
             if rows:
                 connection.execute(insert(table), [scope | row for row in rows])
-        if provenance:
-            from app.courses.repositories.tables import sources
-            session_ids = dict(zip((s.key for m in curriculum.modules for s in m.sessions),
-                                   (row['id'] for row in graph[1][1]), strict=True))
-            connection.execute(insert(sources), [
-                scope | dict(session_id=session_ids[item['session_key']], chunk_id=item['chunk_id'],
-                             document_id=item['document_id'], version_id=item['version_id'],
-                             generation_id=item['generation_id'], title=item['title'])
-                for item in provenance
-            ])
         connection.execute(update(courses).where(
-            courses.c.learner_id == owner, courses.c.id == course_id,
-        ).values(current_revision=1))
-
-        return PublishedCurriculum(course_id, 1, digest, conversation_id)
+            courses.c.learner_id == scope['learner_id'], courses.c.id == scope['course_id'],
+        ).values(current_revision=scope['revision']))

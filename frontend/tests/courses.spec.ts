@@ -10,6 +10,40 @@ const lessons = ['Isolated forms', 'Medial forms'].map((title, index) => ({
   assessment_requirement: 'none', objectives: [{ id: `objective-${index}`, outcome: `Identify ${title.toLowerCase()}` }], sources: [],
 }));
 
+test('reviews and publishes a replacement on the existing course', async ({ page }) => {
+  await workspace(page);
+  const target = { course_id: course.id, expected_revision: 1 };
+  const brief = { goal: course.goal, session_count: 2, minutes_per_session: 15, policy: 'linear',
+    passing_percent: null, document_ids: [], replacement: target };
+  const draft = { id: 'replacement-1', state: 'review', brief, digest: 'checked-digest',
+    curriculum: { title: course.title, modules: [{ key: 'module', title: 'Updated forms', sessions: [
+      { key: 'lesson', title: 'Read letters in context', effort_minutes: 15, objectives: [{ key: 'read', outcome: 'Identify letters in a word' }] },
+    ] }] } };
+  let published = false;
+  await page.route('**/api/v1/courses/**', route => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname.endsWith('/replacement-options')) return route.fulfill({ json: { ...brief, materials: [] } });
+    if (pathname.endsWith('/generation') && route.request().method() === 'POST') {
+      expect(route.request().postDataJSON().brief.replacement).toEqual(target);
+      return route.fulfill({ json: draft });
+    }
+    if (pathname.endsWith('/publish')) {
+      expect(route.request().postDataJSON()).toEqual({ digest: draft.digest });
+      published = true;
+      return route.fulfill({ json: { ...draft, state: 'published', course_id: course.id } });
+    }
+    if (pathname.endsWith('/generation/replacement-1')) return route.fulfill({ json: draft });
+    return route.fulfill({ json: { course: { ...course, revision: published ? 2 : 1 }, sessions: lessons, next_cursor: null } });
+  });
+  await page.goto('/progress?tab=courses&course=' + course.id);
+  await page.getByRole('button', { name: 'Replace curriculum' }).click();
+  await page.getByRole('button', { name: 'Generate replacement outline' }).click();
+  await expect(page.getByText('Identify letters in a word')).toBeVisible();
+  await page.getByRole('button', { name: 'Publish replacement' }).click();
+  await expect(page).toHaveURL(/course=course-1/);
+  expect(published).toBe(true);
+});
+
 test('finishing a lesson shows progress and a direct next step', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 850 });
   await workspace(page);

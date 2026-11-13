@@ -37,6 +37,7 @@ class PromptSource(StrEnum):
     TOOL_RECOVERY = 'tool_recovery'
     WEB_SEARCH = 'web_search'
     COURSE_GENERATION = 'course_generation'
+    COURSE_REVIEW = 'course_review'
     COURSE_TEACHING = 'course_teaching'
 
 
@@ -111,6 +112,8 @@ def get_system_prompt(source: PromptSource) -> str:
         from .web_search import SYSTEM_PROMPT
     elif source is PromptSource.COURSE_GENERATION:
         from .course_generation import SYSTEM_PROMPT
+    elif source is PromptSource.COURSE_REVIEW:
+        from .course_review import SYSTEM_PROMPT
     elif source is PromptSource.COURSE_TEACHING:
         from .course_teaching import SYSTEM_PROMPT
     else:  # Defensive if the enum grows without a registered prompt module.
@@ -124,6 +127,9 @@ def get_prompt_version(source: PromptSource) -> str:
     source = PromptSource(source)
     if source is PromptSource.COURSE_GENERATION:
         from .course_generation import VERSION
+        return VERSION
+    if source is PromptSource.COURSE_REVIEW:
+        from .course_review import VERSION
         return VERSION
     if source is PromptSource.COURSE_TEACHING:
         from .course_teaching import VERSION

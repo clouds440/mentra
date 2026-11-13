@@ -6,8 +6,8 @@ import { CourseStudy } from './CourseStudy';
 import { CourseSetupForm, DuplicateCourseNotice } from './CourseSetupForm';
 import { PageSkeleton } from '../workspace/PageShell';
 import {
-  changeCourseDraft, changeCourseLifecycle, changeCoursePolicy, changeLessonRevision, changeModuleRevision, getCourseProgress, listCourseDrafts, listCourses, publishCourse, readCourse, readCourseDraft,
-  type CourseDraft, type CourseLesson, type CoursePage, type CoursePolicy, type CoursePolicyRevision, type CourseProgress, type CourseSummary, type LessonRevision,
+  changeCourseDraft, changeCourseLifecycle, changeCoursePolicy, changeLessonRevision, changeModuleRevision, getCourseProgress, listCourseDrafts, listCourses, publishCourse, readCourse, readCourseDraft, readCourseReplacement,
+  type CourseDraft, type CourseLesson, type CoursePage, type CoursePolicy, type CoursePolicyRevision, type CourseProgress, type CourseReplacementOptions, type CourseSummary, type LessonRevision, type ReplacementScope,
 } from '../../services/courses';
 import { errorMessage } from '../../services/userError';
 
@@ -78,13 +78,14 @@ export function CoursesWorkspace() {
       setDraft(result);
       setRefresh(value => value + 1);
       if (result.course_id) select(result.course_id, null);
-      if (action === 'cancel') select(null, null);
+      if (action === 'cancel') select(job.brief.replacement?.course_id ?? null, null);
     } catch (reason) {
       if (route.current.draftId === job.id) setError(explain(reason));
     } finally { setBusy(false); }
   }
 
   const activeDraft = draft?.id === draftId ? draft : undefined;
+  const draftTitles = new Map(activeDraft?.curriculum?.modules.flatMap(module => module.sessions.map(lesson => [lesson.key, lesson.title] as const)));
   return <div className="space-y-5">
     <header className="flex flex-wrap items-center justify-between gap-3">
       <div className="flex items-center gap-2"><BookOpen className="size-5 text-muted" aria-hidden="true" /><h2 className="text-lg font-medium text-heading">Courses</h2></div>
@@ -103,11 +104,15 @@ export function CoursesWorkspace() {
       </p>}
       {activeDraft.state === 'failed' && <p role="status" className="text-sm text-danger">{errorMessage(409, activeDraft.error_code ?? 'COURSE_GENERATION_FAILED')}</p>}
       {activeDraft.curriculum && <>
-        <h3 className="text-lg font-medium text-heading" dir="auto">{activeDraft.curriculum.title}</h3>
+        <h3 className="text-lg font-medium text-heading" dir="auto">{activeDraft.brief.replacement ? 'Proposed replacement curriculum' : activeDraft.curriculum.title}</h3>
+        {activeDraft.brief.replacement && <p className="text-sm text-muted">This outline applies to future attempts. Current study, earlier attempts, and saved grades keep their original outline.</p>}
         {activeDraft.curriculum.modules.map(module => <section key={module.key} className="workspace-panel space-y-3"><h4 className="font-medium text-heading" dir="auto">{module.title}</h4>
           <ol className="space-y-2">{module.sessions.map(lesson => <li key={lesson.key} className="space-y-1">
             <p className="text-sm font-medium" dir="auto">{lesson.title} <span className="text-xs font-normal text-muted">· {lesson.effort_minutes} min</span></p>
             <ul className="list-disc space-y-1 ps-5 text-sm text-muted">{lesson.objectives.map(objective => <li key={objective.key} dir="auto">{objective.outcome}</li>)}</ul>
+            {lesson.assessment?.required && <p className="text-xs text-muted">Required checkpoint</p>}
+            {activeDraft.curriculum?.dependencies?.filter(edge => edge.dependent === lesson.key).map(edge =>
+              <p className="text-xs text-muted" key={edge.prerequisite}>{edge.kind === 'mandatory' ? 'Requires' : 'Recommended first'} {draftTitles.get(edge.prerequisite)}</p>)}
             {activeDraft.provenance?.some(source => source.session_key === lesson.key) && <p className="text-xs text-muted">
               {Array.from(new Set(activeDraft.provenance.filter(source => source.session_key === lesson.key).map(source => source.title))).join(', ')}
             </p>}
@@ -115,14 +120,15 @@ export function CoursesWorkspace() {
         </section>)}
       </>}
       <div className="flex flex-wrap gap-2">
-        {activeDraft.state === 'review' && <Button disabled={busy} onClick={() => void act(activeDraft, 'publish')}>Publish course</Button>}
+        {activeDraft.state === 'review' && <Button disabled={busy} onClick={() => void act(activeDraft, 'publish')}>{activeDraft.brief.replacement ? 'Publish replacement' : 'Publish course'}</Button>}
         {activeDraft.state === 'failed' && <Button disabled={busy} onClick={() => void act(activeDraft, 'retry')}>Retry</Button>}
         {!['published', 'cancelled'].includes(activeDraft.state) && <Button disabled={busy} variant="ghost" onClick={() => void act(activeDraft, 'cancel')}>Cancel draft</Button>}
         {activeDraft.course_id && <Button onClick={() => select(activeDraft.course_id!, null)}>Open course</Button>}
       </div>
     </section>}
     {draftId && !activeDraft && !error && <PageSkeleton />}
-    {courseId && <CourseOutline key={courseId} courseId={courseId} onDeleted={() => select(null, null)} />}
+    {courseId && <CourseOutline key={courseId} courseId={courseId} onDeleted={() => select(null, null)}
+      onReplacement={job => { setDraft(job); select(null, job.id); }} />}
     {!courseId && !draftId && <>
       {drafts.length > 0 && <section aria-label="Draft courses" className="space-y-2"><h3 className="text-sm font-medium text-heading">Drafts</h3>
         {drafts.map(item => <Button key={item.id} variant="ghost" className="max-w-full justify-start" onClick={() => { setDraft(item); select(null, item.id); }}><span className="truncate" dir="auto">{item.curriculum?.title ?? item.brief.goal}</span></Button>)}
@@ -178,7 +184,9 @@ function CourseList({ onOpen }: { onOpen: (id: string) => void }) {
   </section>;
 }
 
-function CourseOutline({ courseId, onDeleted }: { courseId: string; onDeleted: () => void }) {
+function CourseOutline({ courseId, onDeleted, onReplacement }: {
+  courseId: string; onDeleted: () => void; onReplacement: (draft: CourseDraft) => void;
+}) {
   const [params, setParams] = useSearchParams();
   const tab = params.get('courseTab') === 'progress' ? 'progress' : 'outline';
   const [query, setQuery] = useState('');
@@ -193,6 +201,7 @@ function CourseOutline({ courseId, onDeleted }: { courseId: string; onDeleted: (
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<{ lesson: CourseLesson; module: boolean }>();
   const [editingPolicy, setEditingPolicy] = useState(false);
+  const [replacing, setReplacing] = useState<ReplacementScope>();
   useEffect(() => {
     const controller = new AbortController();
     if (tab === 'progress') {
@@ -255,7 +264,10 @@ function CourseOutline({ courseId, onDeleted }: { courseId: string; onDeleted: (
       {error && <p role="alert" className="text-sm text-danger">{error}</p>}
     </div>}
     <div role="tabpanel" id="course-outline-panel" aria-labelledby="course-outline-tab" hidden={tab !== 'outline'} className="space-y-4">
-    {page && !page.course.archived_at && <Button variant="ghost" size="sm" onClick={() => setEditingPolicy(true)}>Edit progression rules</Button>}
+    {page && !page.course.archived_at && <div className="flex flex-wrap gap-2">
+      <Button variant="ghost" size="sm" onClick={() => setEditingPolicy(true)}>Edit progression rules</Button>
+      <Button variant="ghost" size="sm" onClick={() => setReplacing({})}>Replace curriculum</Button>
+    </div>}
     <SearchField label="Search this outline" onSearch={value => { if (value !== query) { setPage(undefined); setCursor(undefined); setError(''); setQuery(value); } }} />
     {error && <p role="alert" className="text-sm text-danger">{error}</p>}
     {!page && !error && <PageSkeleton />}
@@ -263,11 +275,17 @@ function CourseOutline({ courseId, onDeleted }: { courseId: string; onDeleted: (
     {page?.sessions.map((lesson, index) => <div key={lesson.id} className="space-y-2">
       {lesson.module_id !== page.sessions[index - 1]?.module_id && <div className="flex items-center justify-between gap-2">
         <h4 className="font-medium text-heading" dir="auto">{lesson.module_title}</h4>
-        {!page.course.archived_at && <Button size="sm" variant="ghost" onClick={() => setEditing({ lesson, module: true })}>Edit module</Button>}
+        {!page.course.archived_at && <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="ghost" onClick={() => setEditing({ lesson, module: true })}>Edit module</Button>
+          <Button size="sm" variant="ghost" onClick={() => setReplacing({ module_id: lesson.module_id })}>Replace module</Button>
+        </div>}
       </div>}
       <article className="workspace-panel space-y-2"><div className="flex items-start justify-between gap-2">
         <h5 className="font-medium" dir="auto">{lesson.title} <span className="text-xs font-normal text-muted">· {lesson.effort_minutes} min</span></h5>
-        {!page.course.archived_at && <Button size="sm" variant="ghost" onClick={() => setEditing({ lesson, module: false })}><Pencil className="size-4" aria-hidden="true" /> Edit lesson</Button>}
+        {!page.course.archived_at && <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="ghost" onClick={() => setEditing({ lesson, module: false })}><Pencil className="size-4" aria-hidden="true" /> Edit lesson</Button>
+          <Button size="sm" variant="ghost" onClick={() => setReplacing({ session_id: lesson.id })}>Replace lesson</Button>
+        </div>}
       </div>
         <ul className="list-disc space-y-1 ps-5 text-sm text-muted">{lesson.objectives.map(objective => <li key={objective.id} dir="auto">{objective.outcome}</li>)}</ul>
         {lesson.sources.length > 0 && <p className="text-xs text-muted">{lesson.sources.map(source => source.title).join(', ')}</p>}
@@ -279,7 +297,35 @@ function CourseOutline({ courseId, onDeleted }: { courseId: string; onDeleted: (
       onApplied={() => { setEditingPolicy(false); setCursor(undefined); setRefresh(value => value + 1); }} />}
     {editing && page && <LessonRevisionDialog key={editing.lesson.id} lesson={editing.lesson} module={editing.module} course={page.course} onClose={() => setEditing(undefined)}
       onApplied={() => { setEditing(undefined); setCursor(undefined); setRefresh(value => value + 1); }} />}
+    {replacing && <CurriculumReplacementDialog courseId={courseId} scope={replacing} onCreated={onReplacement} onClose={() => setReplacing(undefined)} />}
   </section>;
+}
+
+function CurriculumReplacementDialog({ courseId, scope, onCreated, onClose }: {
+  courseId: string; scope: ReplacementScope; onCreated: (draft: CourseDraft) => void; onClose: () => void;
+}) {
+  const [options, setOptions] = useState<CourseReplacementOptions>();
+  const [error, setError] = useState('');
+  useEffect(() => {
+    const controller = new AbortController();
+    void readCourseReplacement(courseId, scope, controller.signal).then(value => {
+      if (!controller.signal.aborted) setOptions(value);
+    }).catch(reason => { if (!controller.signal.aborted) setError(explain(reason)); });
+    return () => controller.abort();
+  }, [courseId, scope]);
+  const part = scope.module_id ? 'module' : scope.session_id ? 'lesson' : 'curriculum';
+  return <Dialog open title={`Replace ${part}`} onDismiss={onClose}>
+    <p className="mb-3 text-sm text-muted">Create a replacement {part} for future attempts. Current study and saved grades keep their original outline.</p>
+    {options ? <ReplacementSetup options={options} onCreated={onCreated} onClose={onClose} />
+      : error ? <p role="alert" className="text-sm text-danger">{error}</p> : <PageSkeleton />}
+  </Dialog>;
+}
+
+function ReplacementSetup({ options, onCreated, onClose }: {
+  options: CourseReplacementOptions; onCreated: (draft: CourseDraft) => void; onClose: () => void;
+}) {
+  const { materials, ...brief } = options;
+  return <CourseSetupForm initialBrief={brief} initialMaterials={materials} onCreated={onCreated} onCancel={onClose} />;
 }
 
 function LessonRevisionDialog({ lesson, module, course, onClose, onApplied }: {

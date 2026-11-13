@@ -9,13 +9,16 @@ from app.langchain.llm import MentraLLM
 
 from app.core.config import settings
 from app.core.exceptions import AppError
-from app.courses.repositories.generation import CourseBrief, CourseGeneration, GenerateCourse, GeneratedCourse, PublishCourse
+from app.courses.quality import OutlineReview
+from app.courses.repositories.generation import CourseBrief, CourseGeneration, GenerateCourse, GeneratedCourse, PublishCourse, ReplacementTarget
+from app.courses.repositories.progression import CourseProgression, SessionCommand, StartAttempt
 from app.courses.repositories.reading import CourseReader
 from app.courses.worker import CourseWorker, ModuleBatch, OutlinePlan
 from app.files.tables import assets
 from app.rag.repositories.tables import chunks, documents, generations, versions
 from test_course_curriculum import outline
 from testing.identities import learner_id
+from testing.course_fixtures import record_final_grade
 from testing.postgres import PostgresSandbox
 
 
@@ -84,6 +87,137 @@ class CourseGenerationTests(unittest.IsolatedAsyncioTestCase):
         ))
         self.assertEqual(duplicate['state'], 'duplicate')
         self.assertEqual(duplicate['duplicate_course']['id'], result['course_id'])
+
+    async def test_replacement_publishes_a_new_snapshot_without_rebinding_work(self):
+        original = self.enqueue(session_count=3)
+        worker = CourseWorker(self.service, FixtureModel())
+        await worker.run_once()
+        job = self.service.get(self.owner, str(original.operation_id))
+        course = self.service.publish(self.owner, job['id'], PublishCourse(digest=job['digest']))['course_id']
+        reader = CourseReader(self.db.sessions)
+        options = reader.replacement_options(self.owner, course)
+        self.assertEqual(options['session_count'], 3)
+        self.assertEqual(options['document_ids'], [])
+        progression = CourseProgression(self.db.sessions)
+        attempt = progression.start(self.owner, course, StartAttempt(operation_id=uuid4(), revision=1))['attempt_id']
+        lesson = reader.page(self.owner, course)['sessions'][0]['id']
+        progression.action(self.owner, course, attempt, lesson, SessionCommand(
+            operation_id=uuid4(), expected_version=1, action='start',
+        ))
+        record_final_grade(self.db, self.owner, course, attempt, lesson)
+        progression.action(self.owner, course, attempt, lesson, SessionCommand(
+            operation_id=uuid4(), expected_version=2, action='complete',
+        ))
+        replacement = original.brief.model_copy(update={
+            'replacement': ReplacementTarget(course_id=course, expected_revision=1),
+        })
+        with self.assertRaisesRegex(AppError, 'Course not found'):
+            self.service.enqueue(self.other, GenerateCourse(operation_id=uuid4(), brief=replacement))
+        command = GenerateCourse(operation_id=uuid4(), brief=replacement)
+        self.assertEqual(self.service.enqueue(self.owner, command)['state'], 'queued')
+        await worker.run_once()
+        review = self.service.get(self.owner, str(command.operation_id))
+        confirm = PublishCourse(digest=review['digest'])
+        receipt = self.service.publish(self.owner, review['id'], confirm)
+        self.assertEqual(receipt, self.service.publish(self.owner, review['id'], confirm))
+        self.assertEqual((receipt['course_id'], receipt['revision']), (course, 2))
+        self.assertNotEqual(reader.page(self.owner, course)['sessions'][0]['id'], lesson)
+        history = progression.get(self.owner, course, attempt, include_stats=True)
+        self.assertEqual(history['attempt']['revision'], 1)
+        self.assertEqual(history['lessons'][0]['status'], 'completed')
+        self.assertEqual(history['stats']['lesson_scores'][lesson], 90)
+        with self.assertRaisesRegex(AppError, 'course changed'):
+            self.service.enqueue(self.owner, GenerateCourse(operation_id=uuid4(), brief=replacement))
+        current = reader.page(self.owner, course)['sessions']
+        with self.assertRaisesRegex(AppError, 'across its boundary'):
+            reader.replacement_options(self.owner, course, session_id=current[0]['id'])
+        scoped = original.brief.model_copy(update={
+            'replacement': ReplacementTarget(course_id=course, expected_revision=2, module_id=current[0]['module_id']),
+        })
+        command = GenerateCourse(operation_id=uuid4(), brief=scoped)
+        self.service.enqueue(self.owner, command)
+        await worker.run_once()
+        draft = self.service.get(self.owner, str(command.operation_id))
+        self.assertEqual(self.service.publish(self.owner, draft['id'], PublishCourse(digest=draft['digest']))['revision'], 3)
+        updated = reader.page(self.owner, course)['sessions']
+        self.assertEqual(updated[0]['module_id'], current[0]['module_id'])
+        self.assertNotEqual(updated[0]['id'], current[0]['id'])
+
+        independent = outline()
+        independent['dependencies'] = []
+        independent['goal'] = 'Recognize isolated marks in a separate course.'
+        course = self.service.curricula.publish_initial(
+            self.owner, uuid4(), GeneratedCourse.model_validate(dict(curriculum=independent)).curriculum,
+        ).course_id
+        original_lessons = reader.page(self.owner, course)['sessions']
+        target = ReplacementTarget(course_id=course, expected_revision=1, session_id=original_lessons[0]['id'])
+
+        class OneLesson(FixtureModel):
+            async def ainvoke(self, source, payload, *, output_schema):
+                data = outline()
+                data['dependencies'] = []
+                data['modules'][0]['sessions'] = data['modules'][0]['sessions'][:1]
+                data['modules'][0]['sessions'][0]['title'] = 'Recognize isolated letters in context'
+                return output_schema.model_validate(dict(curriculum=data))
+
+        command = self.enqueue(session_count=1, replacement=target)
+        await CourseWorker(self.service, OneLesson()).run_once()
+        draft = self.service.get(self.owner, str(command.operation_id))
+        self.service.publish(self.owner, draft['id'], PublishCourse(digest=draft['digest']))
+        latest = reader.page(self.owner, course)['sessions']
+        self.assertEqual(latest[0]['title'], 'Recognize isolated letters in context')
+        self.assertEqual(latest[1:], original_lessons[1:])
+
+    async def test_outline_review_applies_and_rechecks_a_bounded_factual_correction(self):
+        class RangeModel(FixtureModel):
+            async def ainvoke(self, source, payload, *, output_schema):
+                data = outline()
+                data['modules'][0]['sessions'][0]['objectives'][0]['outcome'] = 'Compute b - a for any range(a, b).'
+                return output_schema.model_validate(dict(curriculum=data))
+
+        corrected = 'For ascending unit steps, range(a, b) has max(0, b - a) items.'
+
+        class Reviewer:
+            def __init__(self):
+                self.seen = []
+
+            async def ainvoke(self, source, payload, *, output_schema):
+                self.assert_schema(output_schema)
+                outcome = payload['outline']['curriculum']['modules'][0]['sessions'][0]['objectives'][0]['outcome']
+                self.seen.append(outcome)
+                return OutlineReview.model_validate(dict(blockers=[], objective_fixes=[] if outcome == corrected else [
+                    dict(lesson_key='isolated', objective_key='identify', issue='Reversed bounds produce an empty range.',
+                         outcome=corrected),
+                ]))
+
+            @staticmethod
+            def assert_schema(schema):
+                assert schema is OutlineReview
+
+        command = self.enqueue(session_count=3)
+        reviewer = Reviewer()
+        await CourseWorker(self.service, RangeModel(), reviewer=reviewer).run_once()
+        review = self.service.get(self.owner, str(command.operation_id))
+        self.assertEqual(review['state'], 'review')
+        self.assertEqual(reviewer.seen, ['Compute b - a for any range(a, b).', corrected])
+        guarded = CourseGeneration(self.db.sessions, require_review=True)
+        self.assertEqual(guarded.publish(self.owner, review['id'], PublishCourse(digest=review['digest']))['state'], 'published')
+
+    async def test_outline_review_blocks_material_defects_and_pre_review_drafts(self):
+        class RejectingReviewer:
+            async def ainvoke(self, source, payload, *, output_schema):
+                return output_schema.model_validate(dict(objective_fixes=[], blockers=['A mandatory foundation is missing.']))
+
+        command = self.enqueue(session_count=3)
+        await CourseWorker(self.service, FixtureModel(), reviewer=RejectingReviewer()).run_once()
+        rejected = self.service.get(self.owner, str(command.operation_id))
+        self.assertEqual((rejected['state'], rejected['error_code']), ('failed', 'COURSE_OUTLINE_REVIEW_FAILED'))
+        command = self.enqueue(session_count=3)
+        await CourseWorker(self.service, FixtureModel()).run_once()
+        unchecked = self.service.get(self.owner, str(command.operation_id))
+        guarded = CourseGeneration(self.db.sessions, require_review=True)
+        with self.assertRaisesRegex(AppError, 'fresh draft'):
+            guarded.publish(self.owner, unchecked['id'], PublishCourse(digest=unchecked['digest']))
 
     async def test_generated_checkpoint_uses_local_objectives_in_one_call(self):
         class WrongTargets(FixtureModel):
@@ -225,5 +359,18 @@ class CourseGenerationTests(unittest.IsolatedAsyncioTestCase):
         with self.db.sessions.begin() as db:
             db.execute(documents.update().where(documents.c.id == document).values(archived=False))
         result = self.service.publish(self.owner, identifier, PublishCourse(digest=draft['digest']))
-        self.assertEqual(CourseReader(self.db.sessions).page(self.owner, result['course_id'])['sessions'][0]['sources'][0]['title'],
-                         'Letter notes')
+        reader = CourseReader(self.db.sessions)
+        course = result['course_id']
+        original = reader.page(self.owner, course)['sessions'][0]
+        self.assertEqual(original['sources'][0]['title'], 'Letter notes')
+        options = reader.replacement_options(self.owner, course, module_id=original['module_id'])
+        self.assertEqual(options['document_ids'], [document])
+        replacement = self.enqueue(session_count=3, document_ids=(document,), replacement=ReplacementTarget(
+            course_id=course, expected_revision=1, module_id=original['module_id'],
+        ))
+        await CourseWorker(self.service, GroundedFixture()).run_once()
+        draft = self.service.get(self.owner, str(replacement.operation_id))
+        self.service.publish(self.owner, draft['id'], PublishCourse(digest=draft['digest']))
+        latest = reader.page(self.owner, course)['sessions'][0]
+        self.assertEqual(latest['sources'], [dict(source, session_id=latest['id']) for source in original['sources']])
+        self.assertNotEqual(latest['id'], original['id'])

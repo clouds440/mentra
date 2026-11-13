@@ -16,6 +16,7 @@ from app.courses.repositories.generation import (
     normalize_generated_assessment_targets,
 )
 from app.courses.learner_context import course_learner_context
+from app.courses.quality import review_outline
 from app.db.admission import background_capacity
 from app.langchain.prompts import PromptSource, get_prompt_version
 from app.langchain.workflow_budget import model_budget
@@ -46,10 +47,13 @@ class ModuleBatch(Contract):
 
 
 class CourseWorker:
-    def __init__(self, jobs, llm, admission=None, *, model_identity='test', learner=None):
+    def __init__(self, jobs, llm, admission=None, *, model_identity='test', learner=None, reviewer=None):
         self.jobs, self.llm, self.admission = jobs, llm, admission
         self.learner = learner
+        self.reviewer = reviewer
         self.version = f'{get_prompt_version(SOURCE)}:{model_identity}'
+        if reviewer:
+            self.version += ':' + get_prompt_version(PromptSource.COURSE_REVIEW)
 
     async def run_once(self):
         job = await run_in_threadpool(self.jobs.claim)
@@ -58,7 +62,7 @@ class CourseWorker:
         with workflow_logger.workflow('course.generation') as workflow:
             try:
                 async with background_capacity(self.admission, job['learner_id'], seconds=GENERATION_SECONDS + 15):
-                    with model_budget(deadline=monotonic() + GENERATION_SECONDS, max_rounds=9,
+                    with model_budget(deadline=monotonic() + GENERATION_SECONDS, max_rounds=13,
                                       max_input_tokens=200_000, max_total_tokens=236_000):
                         result = await asyncio.wait_for(self.generate(job), GENERATION_SECONDS)
                 if result is not None:
@@ -84,7 +88,7 @@ class CourseWorker:
         brief = CourseBrief.model_validate(job['request'])
         evidence = await run_in_threadpool(self.jobs.evidence, job)
         payload = dict(
-            brief=brief.model_dump(mode='json', exclude={'document_ids'}),
+            brief=brief.model_dump(mode='json', exclude={'document_ids', 'replacement'}),
             source_only=bool(brief.document_ids),
             evidence=[dict(key=key, title=record['title'], heading=record['heading'], excerpt=record['excerpt'])
                       for key, record in evidence.items()],
@@ -98,6 +102,9 @@ class CourseWorker:
                 return None
         if checkpoint['learner']:
             payload['learner'] = checkpoint['learner']
+        scoped = brief.replacement and (brief.replacement.module_id or brief.replacement.session_id)
+        if scoped and brief.session_count <= 8:
+            payload['scope_instruction'] = 'Return exactly one module. Keep its lessons within the selected topic.'
         if brief.session_count <= 8:
             response = await self.generate_validated(
                 GeneratedCourse, dict(payload, phase='whole outline'), lambda outline: outline.validate_brief(brief, evidence),
@@ -107,6 +114,13 @@ class CourseWorker:
             if response is None:
                 return None
         response.validate_brief(brief, evidence)
+        if self.reviewer:
+            try:
+                response = await review_outline(self.reviewer, response, payload, lambda result: result.validate_brief(brief, evidence))
+            except AppError as error:
+                if error.code == 'COURSE_OUTLINE_REVIEW_FAILED':
+                    await run_in_threadpool(self.jobs.save, job, checkpoint=None)
+                raise
         curriculum = response.curriculum.model_copy(update={'goal': brief.goal})
         provenance = [
             {'session_key': citation.session_key} | {
@@ -114,7 +128,10 @@ class CourseWorker:
             }
             for citation in response.citations
         ]
-        return dict(curriculum=curriculum.model_dump(mode='json'), digest=curriculum.canonical_digest(), provenance=provenance)
+        result = dict(curriculum=curriculum.model_dump(mode='json'), digest=curriculum.canonical_digest(), provenance=provenance)
+        if self.reviewer:
+            result['quality_review'] = get_prompt_version(PromptSource.COURSE_REVIEW)
+        return result
 
     async def generate_validated(self, schema, request, validate):
         for attempt in range(2):
@@ -214,8 +231,9 @@ async def serve():
     init_db()
     sessions = get_session_factory()
     jobs = CourseGeneration(sessions)
-    worker = CourseWorker(jobs, MentraLLM(ModelFactory(settings)), Admission(sessions, settings=settings),
-                          model_identity=settings.ai_model, learner=create_learner_engine())
+    llm = MentraLLM(ModelFactory(settings))
+    worker = CourseWorker(jobs, llm, Admission(sessions, settings=settings),
+                          model_identity=settings.ai_model, learner=create_learner_engine(), reviewer=llm)
     heartbeat = Heartbeat(sessions)
     reminders = CourseScheduling(sessions, create_notifications(sessions))
     assessment_reconciliation = CourseAssessmentReconciliation(sessions)

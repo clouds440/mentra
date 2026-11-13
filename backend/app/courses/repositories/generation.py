@@ -12,11 +12,25 @@ from app.core.exceptions import AppError
 from app.courses.curriculum import Contract, Curriculum, Key, Title
 from app.courses.repositories.curriculum import CourseCurriculumRepository
 from app.courses.repositories.tables import courses, generation_jobs as jobs, revisions
+from app.langchain.prompts.course_review import VERSION as REVIEW_VERSION
 from app.rag.repositories.tables import chunks, documents, generations
 
 GENERATION_SECONDS = 150
 LEASE_SECONDS = GENERATION_SECONDS + 20
 MAX_ATTEMPTS = 3
+
+
+class ReplacementTarget(Contract):
+    course_id: UUID
+    expected_revision: int = Field(strict=True, ge=1)
+    module_id: UUID | None = None
+    session_id: UUID | None = None
+
+    @model_validator(mode='after')
+    def one_scope(self):
+        if self.module_id and self.session_id:
+            raise ValueError('Choose either a module or a lesson.')
+        return self
 
 
 class CourseBrief(Contract):
@@ -26,6 +40,7 @@ class CourseBrief(Contract):
     policy: Literal['linear', 'linear_passing', 'nonlinear'] = 'linear'
     passing_percent: float | None = Field(default=None, strict=True, gt=0, le=100, allow_inf_nan=False)
     document_ids: tuple[Annotated[str, Field(min_length=1, max_length=100)], ...] = Field(default=(), max_length=20)
+    replacement: ReplacementTarget | None = None
 
     @model_validator(mode='after')
     def validate_brief(self):
@@ -33,6 +48,8 @@ class CourseBrief(Contract):
             raise ValueError('Enter a passing percentage for a course with a passing requirement.')
         if len(set(self.document_ids)) != len(self.document_ids):
             raise ValueError('Choose each Library material once.')
+        if self.replacement and self.replacement.session_id and self.session_count != 1:
+            raise ValueError('A lesson replacement needs exactly one lesson.')
         return self
 
 
@@ -94,6 +111,9 @@ class GeneratedCourse(Contract):
                 or len(lessons) != brief.session_count
                 or any(lesson.effort_minutes > brief.minutes_per_session for lesson in lessons)):
             raise AppError('COURSE_INVALID_OUTLINE', 'The outline did not match your course settings.', 422)
+        if (brief.session_count <= 8 and brief.replacement and
+                (brief.replacement.module_id or brief.replacement.session_id) and len(self.curriculum.modules) != 1):
+            raise AppError('COURSE_INVALID_OUTLINE', 'A scoped replacement must use one module.', 422)
         pairs = {(citation.session_key, citation.evidence_key) for citation in self.citations}
         if (len(pairs) != len(self.citations)
                 or any(session not in keys or reference not in evidence for session, reference in pairs)
@@ -150,10 +170,11 @@ def find_duplicate(session, owner, *, goal, title=None):
 
 
 class CourseGeneration:
-    def __init__(self, sessions, *, clock=lambda: datetime.now(timezone.utc)):
+    def __init__(self, sessions, *, clock=lambda: datetime.now(timezone.utc), require_review=False):
         self.sessions = sessions
         self.curricula = CourseCurriculumRepository(sessions)
         self.clock = clock
+        self.require_review = require_review
 
     def public(self, row):
         result = row['result'] or {}
@@ -179,7 +200,7 @@ class CourseGeneration:
 
     def enqueue(self, owner, command, *, source_turn=None):
         identifier = str(command.operation_id)
-        request = command.brief.model_dump(mode='json')
+        request = command.brief.model_dump(mode='json', exclude={'replacement'} if command.brief.replacement is None else None)
         with self.curricula.transactions.write(owner) as tx:
             session = tx._session
             existing = session.execute(select(jobs).where(jobs.c.learner_id == owner, jobs.c.id == identifier)).mappings().first()
@@ -196,7 +217,17 @@ class CourseGeneration:
                 ).where(turns.c.lease_until > self.clock())):
                     raise AppError('CHAT_GENERATION_STOPPED', 'This response was stopped.', 409)
             now = self.clock()
-            duplicate = find_duplicate(session, owner, goal=command.brief.goal)
+            replacement = command.brief.replacement
+            if replacement:
+                base = self.curricula.replacement_base(session, owner, str(replacement.course_id), replacement.expected_revision)
+                if replacement.module_id or replacement.session_id:
+                    draft_policy = 'nonlinear' if base.policy == 'nonlinear' else 'linear'
+                    if command.brief.policy != draft_policy or command.brief.passing_percent is not None:
+                        raise AppError('COURSE_REPLACEMENT_SCOPE', 'A scoped draft uses the existing course progression rules.', 422)
+                    from app.courses.repositories.replacement import selected_sessions
+                    selected_sessions(session, dict(learner_id=owner, course_id=str(replacement.course_id),
+                                                    revision=replacement.expected_revision), replacement)
+            duplicate = None if replacement else find_duplicate(session, owner, goal=command.brief.goal)
             if duplicate:
                 return dict(id=identifier, state='duplicate', brief=request, duplicate_course=duplicate,
                             created_at=now, expires_at=now, error_code=None)
@@ -332,16 +363,23 @@ class CourseGeneration:
             if (row['state'] != 'review' or result.get('digest') != command.digest
                     or row['expires_at'] <= self.clock()):
                 raise AppError('COURSE_JOB_CONFLICT', 'Review the current outline before publishing it.', 409)
+            if self.require_review and result.get('quality_review') != REVIEW_VERSION:
+                raise AppError('COURSE_OUTLINE_REVIEW_REQUIRED', 'Generate a fresh draft to run the current outline quality check.', 409)
             curriculum = Curriculum.model_validate(result['curriculum'])
-            duplicate = find_duplicate(session, owner, goal=curriculum.goal, title=curriculum.title)
+            replacement = CourseBrief.model_validate(row['request']).replacement
+            duplicate = None if replacement else find_duplicate(session, owner, goal=curriculum.goal, title=curriculum.title)
             if duplicate:
                 return self.public(row) | dict(duplicate_course=duplicate)
             verify_sources(session, owner, row['source_snapshot'], lock=True)
-            published = self.curricula.publish_in_transaction(
-                tx, UUID(identifier), curriculum,
-                provenance=result['provenance'],
-            )
-            receipt = dict(course_id=published.course_id, digest=published.digest)
+            if replacement:
+                course_id = str(replacement.course_id)
+                revision = self.curricula.replace_in_transaction(
+                    tx, UUID(identifier), replacement, curriculum, provenance=result['provenance'],
+                )
+                receipt = dict(course_id=course_id, revision=revision, digest=command.digest)
+            else:
+                published = self.curricula.publish_in_transaction(tx, UUID(identifier), curriculum, provenance=result['provenance'])
+                receipt = dict(course_id=published.course_id, digest=published.digest)
             return self.public(session.execute(update(jobs).where(
                 jobs.c.learner_id == owner, jobs.c.id == identifier,
             ).values(state='published', result=receipt, checkpoint=None, source_snapshot=[]).returning(jobs)).mappings().one())

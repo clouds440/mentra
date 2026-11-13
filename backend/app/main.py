@@ -60,7 +60,7 @@ def create_app() -> FastAPI:
                 from app.courses.repositories.progression import CourseProgression
                 from app.courses.repositories.revision import CourseRevisions
                 from app.courses.repositories.teaching import CourseTeaching
-                application.state.course_generation = CourseGeneration(get_session_factory())
+                application.state.course_generation = CourseGeneration(get_session_factory(), require_review=True)
                 application.state.learning_stats_reader = LearningStatsReader(get_session_factory())
                 application.state.course_reader = CourseReader(get_session_factory())
                 application.state.course_progression = CourseProgression(get_session_factory())

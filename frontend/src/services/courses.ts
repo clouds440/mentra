@@ -10,6 +10,11 @@ export interface CourseBrief {
   policy: CoursePolicy;
   passing_percent: number | null;
   document_ids: string[];
+  replacement?: { course_id: string; expected_revision: number; module_id?: string | null; session_id?: string | null };
+}
+
+export interface CourseReplacementOptions extends CourseBrief {
+  materials: { id: string; title: string }[];
 }
 
 interface DraftLesson {
@@ -17,6 +22,7 @@ interface DraftLesson {
   title: string;
   effort_minutes: number;
   objectives: { key: string; outcome: string }[];
+  assessment?: { objective_keys: string[]; required: boolean } | null;
 }
 
 export interface CourseDraft {
@@ -29,7 +35,11 @@ export interface CourseDraft {
   duplicate_course?: { id: string; title: string; archived_at: string | null };
   course_id?: string;
   digest?: string;
-  curriculum?: { title: string; modules: { key: string; title: string; sessions: DraftLesson[] }[] };
+  curriculum?: {
+    title: string;
+    modules: { key: string; title: string; sessions: DraftLesson[] }[];
+    dependencies?: { prerequisite: string; dependent: string; kind: 'mandatory' | 'advisory' }[];
+  };
   provenance?: { session_key: string; title: string; document_id: string }[];
 }
 
@@ -123,6 +133,11 @@ export interface CourseConversation {
 }
 
 const base = '/api/v1/courses';
+
+export type ReplacementScope = { module_id?: string; session_id?: string };
+
+export const readCourseReplacement = (course: string, scope: ReplacementScope, signal: AbortSignal) =>
+  apiRequest<CourseReplacementOptions>(`${base}/${encodeURIComponent(course)}/replacement-options?${new URLSearchParams(scope)}`, { signal });
 const post = <T>(path: string, body?: unknown) =>
   apiRequest<T>(path, { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) });
 const patch = <T>(path: string, body: unknown) =>

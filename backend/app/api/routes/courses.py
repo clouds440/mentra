@@ -73,6 +73,17 @@ def page(course_id: UUID, request: Request, query: str = Query('', max_length=16
     return request.app.state.course_reader.page(identity.learner_id, str(course_id), query.strip(), cursor, limit)
 
 
+@router.get('/{course_id}/replacement-options')
+def replacement_options(course_id: UUID, request: Request, module_id: UUID | None = None, session_id: UUID | None = None,
+                        identity=Depends(require_onboarded_identity)):
+    if module_id and session_id:
+        raise AppError('COURSE_REPLACEMENT_SCOPE', 'Choose either a module or a lesson.', 422)
+    return request.app.state.course_reader.replacement_options(
+        identity.learner_id, str(course_id), module_id=str(module_id) if module_id else None,
+        session_id=str(session_id) if session_id else None,
+    )
+
+
 @router.get('/{course_id}/progress')
 def progress(course_id: UUID, request: Request, attempt_id: UUID | None = None, include_stats: bool = False,
              identity=Depends(require_onboarded_identity)):

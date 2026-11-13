@@ -48,7 +48,7 @@ class MentraLLM:
                  if isinstance(self.model_factory, ModelFactory) else self.model_factory.get_model())
         if output_schema is not None:
             from urllib.parse import urlsplit
-            json_review=(source in (PromptSource.ASSESSMENT_CHOICE_REVIEW, PromptSource.COURSE_GENERATION) and isinstance(self.model_factory,ModelFactory)
+            json_review=(source in (PromptSource.ASSESSMENT_CHOICE_REVIEW, PromptSource.COURSE_GENERATION, PromptSource.COURSE_REVIEW) and isinstance(self.model_factory,ModelFactory)
                 and urlsplit(self.model_factory._settings.ai_base_url).hostname=='api.deepseek.com')
             return model.with_structured_output(output_schema, method="json_mode" if json_review else "function_calling",
                 **({'include_raw': True} if isinstance(self.model_factory, ModelFactory) else {}))
@@ -65,7 +65,7 @@ class MentraLLM:
             and isinstance(inputs, Mapping) and inputs.get('repair_format') == 'json_object'
         )
         from urllib.parse import urlsplit
-        course_json = (source is PromptSource.COURSE_GENERATION and output_schema is not None
+        course_json = (source in (PromptSource.COURSE_GENERATION, PromptSource.COURSE_REVIEW) and output_schema is not None
                        and isinstance(self.model_factory, ModelFactory)
                        and urlsplit(self.model_factory._settings.ai_base_url).hostname == 'api.deepseek.com')
         if text_repair or course_json:

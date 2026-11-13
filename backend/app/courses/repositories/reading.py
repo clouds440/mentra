@@ -16,6 +16,38 @@ class CourseReader:
     def __init__(self, sessions_factory):
         self.sessions_factory = sessions_factory
 
+    def replacement_options(self, owner, course_id, *, module_id=None, session_id=None):
+        with self.sessions_factory() as db:
+            course = db.execute(self.current(owner).where(courses.c.id == course_id)).mappings().first()
+            if not course or course['archived_at']:
+                raise AppError('COURSE_NOT_FOUND', 'Active course not found.', 404)
+            scope = dict(learner_id=owner, course_id=course_id, revision=course['revision'])
+            target = dict(course_id=course_id, expected_revision=course['revision'])
+            selected = None
+            label = None
+            if module_id or session_id:
+                from app.courses.repositories.generation import ReplacementTarget
+                from app.courses.repositories.replacement import selected_sessions
+                target.update(module_id=module_id, session_id=session_id)
+                selected = selected_sessions(db, scope, ReplacementTarget.model_validate(target))
+                table, identifier = (modules, module_id) if module_id else (sessions, session_id)
+                label = db.scalar(select(table.c.title).filter_by(**scope, id=identifier))
+            lesson_filter = (sessions.c.id.in_(selected),) if selected else ()
+            source_filter = (sources.c.session_id.in_(selected),) if selected else ()
+            count, longest = db.execute(select(func.count(), func.max(sessions.c.effort_minutes))
+                                        .select_from(sessions).filter_by(**scope).where(*lesson_filter)).one()
+            materials = [dict(row) for row in db.execute(select(
+                sources.c.document_id.label('id'), func.max(sources.c.title).label('title'),
+            ).filter_by(**scope).where(*source_filter).group_by(sources.c.document_id).order_by(sources.c.document_id)).mappings()]
+        return dict(
+            replacement=target,
+            goal=f'{label}. Course context: {course["goal"]}'[:1000] if label else course['goal'], session_count=max(1, min(count, 24)),
+            minutes_per_session=max(5, min(longest or 25, 120)),
+            policy='linear' if selected and course['policy'] == 'linear_passing' else course['policy'],
+            passing_percent=None if selected else course['passing_percent'],
+            document_ids=[row['id'] for row in materials], materials=materials,
+        )
+
     @staticmethod
     def current(owner):
         status = select(attempts.c.status).where(
